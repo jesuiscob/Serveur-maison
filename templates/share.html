@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+{% include '_head.html' %}
+<title>{{ name }} · partagé depuis {{ host }}</title>
+</head>
+<body>
+<div class="bg"></div>
+<div class="center">
+  <div class="login">
+    <div class="prompt">
+      <div class="l1">┌──(<b>invité</b>㉿<span class="host">{{ host }}</span>)-[<span class="path">~/partage</span>]</div>
+      <div class="l2">└─$ <span class="cmd">wget {{ name }}</span> <span class="cursor"></span></div>
+    </div>
+    <div class="card share-card">
+      <div class="big-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div>
+      <div class="fname">{{ name }}</div>
+      <div class="fsize" id="size" data-b="{{ size }}"></div>
+      <a class="btn primary" style="width:100%;justify-content:center;padding:12px;text-decoration:none" href="/s/{{ token }}/dl">Télécharger</a>
+    </div>
+  </div>
+</div>
+<script>
+  (function () {
+    var b = +document.getElementById('size').dataset.b, u = ['o', 'Ko', 'Mo', 'Go', 'To'], i = 0;
+    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+    document.getElementById('size').textContent = (i ? b.toFixed(1) : b) + ' ' + u[i];
+  })();
+</script>
+</body>
+</html>

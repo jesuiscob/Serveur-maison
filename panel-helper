@@ -1,0 +1,27 @@
+#!/bin/bash
+# Actions autorisées pour le panneau (exécuté avec sudo, liste fermée).
+set -u
+LOG=/var/log/panel-update.log
+case "${1:-}" in
+  reboot)   exec /usr/bin/systemctl reboot ;;
+  poweroff) exec /usr/bin/systemctl poweroff ;;
+  restart)
+    case "${2:-}" in
+      ssh|xrdp|tailscaled) exec /usr/bin/systemctl restart "$2" ;;
+      *) echo "Service non autorisé" >&2; exit 2 ;;
+    esac ;;
+  update)
+    if systemctl is-active --quiet panel-update; then echo "Mise à jour déjà en cours" >&2; exit 3; fi
+    systemctl reset-failed panel-update 2>/dev/null || true
+    exec /usr/bin/systemd-run --quiet --unit=panel-update --collect /usr/local/sbin/panel-helper run-update ;;
+  run-update)
+    {
+      echo "== $(date '+%d/%m/%Y %H:%M:%S') : mise à jour lancée depuis le panneau"
+      export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+      apt-get update && apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
+      code=$?
+      echo "== $(date '+%H:%M:%S') : fin"
+      echo "__DONE__ $code"
+    } > "$LOG" 2>&1 < /dev/null ;;
+  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update" >&2; exit 1 ;;
+esac

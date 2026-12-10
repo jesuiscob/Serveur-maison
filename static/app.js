@@ -1,0 +1,450 @@
+(() => {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const ROLE = document.body.dataset.role, ADMIN = ROLE === 'admin', ROOT_LABEL = document.body.dataset.root || '~/Partage';
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ------------------------------------------------------------ utilitaires
+  function bytes(b, d = 1) {
+    if (b == null) return '–';
+    const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0;
+    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+    return (i ? b.toFixed(d) : Math.round(b)) + ' ' + u[i];
+  }
+  function duration(s) {
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return (d ? d + ' j ' : '') + (d || h ? h + ' h ' : '') + m + ' min';
+  }
+  function date(ts) {
+    return new Date(ts * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  async function api(url, opts = {}) {
+    opts.headers = Object.assign({ 'X-Panel': '1' }, opts.headers || {});
+    if (opts.json !== undefined) {
+      opts.method = opts.method || 'POST';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(opts.json);
+      delete opts.json;
+    }
+    const r = await fetch(url, opts);
+    if (r.status === 401) { location.href = '/login'; throw new Error('Session expirée'); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'Erreur ' + r.status);
+    return data;
+  }
+
+  // ------------------------------------------------------------ notifications & modale
+  function toast(msg, err = false) {
+    const t = document.createElement('div');
+    t.className = 'toast' + (err ? ' err' : '');
+    t.textContent = (err ? '✗ ' : '✓ ') + msg;
+    $('#toasts').appendChild(t);
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, 3200);
+  }
+  const modal = $('#modal'), box = $('#modal-box');
+  function openModal(html) {
+    box.innerHTML = html;
+    modal.classList.add('open');
+    return new Promise(resolve => {
+      const close = v => { modal.classList.remove('open'); resolve(v); };
+      modal.onclick = e => { if (e.target === modal) close(null); };
+      box.onclick = e => {
+        const b = e.target.closest('[data-r]');
+        if (!b) return;
+        const input = $('input', box);
+        close(b.dataset.r === 'ok' ? (input ? input.value : true) : null);
+      };
+      const input = $('input[type=text]', box);
+      if (input) {
+        setTimeout(() => { input.focus(); input.select(); }, 60);
+        input.onkeydown = e => { if (e.key === 'Enter') close(input.value); if (e.key === 'Escape') close(null); };
+      }
+    });
+  }
+  const confirmBox = (title, text, okLabel = 'Confirmer', danger = false) => openModal(
+    `<h4>${esc(title)}</h4><p>${esc(text)}</p><div class="row"><button class="btn" data-r="no">Annuler</button>` +
+    `<button class="btn ${danger ? 'danger' : 'primary'}" data-r="ok">${esc(okLabel)}</button></div>`);
+  const promptBox = (title, value = '', okLabel = 'Valider') => openModal(
+    `<h4>${esc(title)}</h4><input type="text" value="${esc(value)}" autocomplete="off" spellcheck="false">` +
+    `<div class="row"><button class="btn" data-r="no">Annuler</button><button class="btn primary" data-r="ok">${esc(okLabel)}</button></div>`);
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    try { document.execCommand('copy'); } finally { ta.remove(); }
+    return Promise.resolve();
+  }
+  async function showLink(url) {
+    const p = openModal(`<h4>Lien de partage</h4><p>Toute personne qui peut joindre ton serveur peut télécharger ce fichier avec ce lien.</p>` +
+      `<input type="text" value="${esc(url)}" readonly><div class="row"><button class="btn" data-r="no">Fermer</button>` +
+      `<button class="btn primary" id="copy-link">Copier</button></div>`);
+    $('#copy-link').onclick = async () => {
+      const inp = $('input', box); inp.select();
+      try { await copyText(url); toast('Lien copié'); } catch { toast('Sélectionne le lien et copie-le', true); }
+    };
+    return p;
+  }
+
+  // ------------------------------------------------------------ navigation + invite animée
+  const VIEWS = {
+    dash: { path: '~/tableau-de-bord', cmd: 'htop' },
+    files: { path: ROOT_LABEL, cmd: 'ls -la' },
+    services: { path: '~/services', cmd: 'systemctl status' },
+    system: { path: '~/système', cmd: 'sudo apt full-upgrade' },
+  };
+  let current = 'dash', typing = null;
+  function typeCmd(text) {
+    clearInterval(typing);
+    const el = $('#prompt-cmd'); el.textContent = ''; let i = 0;
+    typing = setInterval(() => { el.textContent = text.slice(0, ++i) + ' '; if (i >= text.length) clearInterval(typing); }, 38);
+  }
+  function go(view) {
+    if (!VIEWS[view]) view = 'dash';
+    if (!ADMIN) view = 'files';
+    current = view;
+    $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
+    $$('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    $('#prompt-path').textContent = VIEWS[view].path;
+    typeCmd(VIEWS[view].cmd);
+    if (history.replaceState) history.replaceState(null, '', '#' + view);
+    if (view === 'dash') refreshStats();
+    if (view === 'files') { loadFiles(cwd); if (ADMIN) loadShares(); }
+    if (view === 'services') loadServices();
+    if (view === 'system') pollUpdate();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  $$('[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+
+  // ------------------------------------------------------------ tableau de bord
+  const CIRC = 2 * Math.PI * 32;
+  const shown = {};
+  function tweenNum(el, key, to, decimals = 0) {
+    const from = shown[key] ?? 0; shown[key] = to;
+    const t0 = performance.now(), dur = 700;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.firstChild.nodeValue = (from + (to - from) * e).toFixed(decimals);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  function setGauge(id, pct, value, sub, decimals = 0, warn = 70, bad = 90) {
+    const card = $('#' + id);
+    const ring = $('.val', card);
+    ring.style.strokeDashoffset = CIRC * (1 - Math.max(0, Math.min(100, pct)) / 100);
+    card.classList.toggle('is-warn', pct >= warn && pct < bad);
+    card.classList.toggle('is-bad', pct >= bad);
+    if (value == null) { $('.num', card).firstChild.nodeValue = '–'; }
+    else tweenNum($('.num', card), id, value, decimals);
+    if (sub != null) $('.sub', card).textContent = sub;
+  }
+
+  const history_ = [];
+  const spark = $('#spark');
+  function accent() { return getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#38bdf8'; }
+  function drawSpark() {
+    const dpr = window.devicePixelRatio || 1, w = spark.clientWidth, h = spark.clientHeight;
+    if (!w) return;
+    spark.width = w * dpr; spark.height = h * dpr;
+    const c = spark.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(255,255,255,.06)'; c.lineWidth = 1;
+    for (let y = 0; y <= 4; y++) { const yy = Math.round(4 + (h - 8) * y / 4) + .5; c.beginPath(); c.moveTo(0, yy); c.lineTo(w, yy); c.stroke(); }
+    if (history_.length < 2) return;
+    const n = 60, pts = history_.map((v, i) => [w - (history_.length - 1 - i) * (w / (n - 1)), 4 + (h - 8) * (1 - v / 100)]);
+    const col = accent();
+    c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
+      c.bezierCurveTo(mx, y0, mx, y1, x1, y1);
+    }
+    c.strokeStyle = col; c.lineWidth = 2; c.shadowColor = col; c.shadowBlur = 10; c.stroke(); c.shadowBlur = 0;
+    c.lineTo(pts[pts.length - 1][0], h); c.lineTo(pts[0][0], h); c.closePath();
+    const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00');
+    c.fillStyle = g; c.fill();
+    const [lx, ly] = pts[pts.length - 1];
+    c.beginPath(); c.arc(lx - 1, ly, 3.5, 0, Math.PI * 2); c.fillStyle = col; c.fill();
+  }
+  window.addEventListener('resize', drawSpark);
+
+  let lastNet = null, statsBusy = false;
+  async function refreshStats() {
+    if (statsBusy || current !== 'dash' || document.hidden) return;
+    statsBusy = true;
+    try {
+      const s = await api('/api/stats');
+      setGauge('g-cpu', s.cpu, s.cpu, `${s.cores.length} cœurs`, 0);
+      setGauge('g-ram', s.ram.percent, s.ram.percent, `${bytes(s.ram.used)} / ${bytes(s.ram.total)}`, 0, 75, 92);
+      setGauge('g-disk', s.disk.percent, s.disk.percent, `${bytes(s.disk.used)} / ${bytes(s.disk.total)}`, 0, 80, 93);
+      if (s.temp != null) setGauge('g-temp', s.temp, s.temp, 'capteur CPU', 0, 70, 85);
+      else setGauge('g-temp', 0, null, 'pas de capteur');
+      history_.push(s.cpu); if (history_.length > 60) history_.shift();
+      $('#cpu-now').textContent = s.cpu.toFixed(0) + ' %';
+      drawSpark();
+      if (lastNet) {
+        const dt = s.net.t - lastNet.t;
+        if (dt > 0) {
+          $('#net-down').textContent = bytes((s.net.recv - lastNet.recv) / dt) + '/s';
+          $('#net-up').textContent = bytes((s.net.sent - lastNet.sent) / dt) + '/s';
+        }
+      }
+      lastNet = s.net;
+      $('#ips').innerHTML = s.ips.map(i => `<dt>${esc(i.iface.startsWith('tailscale') ? 'tailscale' : i.iface)}</dt><dd>${esc(i.ip)}</dd>`).join('');
+      $('#i-host').textContent = s.host;
+      $('#i-kernel').textContent = s.kernel;
+      $('#i-uptime').textContent = duration(s.uptime);
+      $('#i-load').textContent = s.load.join(' · ');
+      $('#procs').innerHTML = s.procs.map(p =>
+        `<tr><td>${esc(p.name)}<div class="bar"><i style="width:${Math.min(100, p.cpu)}%"></i></div></td><td class="r">${p.cpu.toFixed(1)}%</td><td class="r">${p.mem.toFixed(1)}%</td></tr>`).join('');
+      $('#reboot-banner').classList.toggle('show', s.reboot_required);
+    } catch (e) { /* hors ligne : on réessaie au prochain tour */ }
+    finally { statsBusy = false; }
+  }
+  setInterval(refreshStats, 2000);
+
+  // ------------------------------------------------------------ fichiers
+  let cwd = '';
+  const ICONS = {
+    img: /\.(png|jpe?g|gif|webp|bmp|svg|heic)$/i, film: /\.(mp4|mkv|avi|mov|webm)$/i,
+    music: /\.(mp3|flac|wav|ogg|m4a|aac)$/i, zip: /\.(zip|rar|7z|tar|gz|xz|bz2|iso)$/i,
+    code: /\.(py|js|ts|html|css|json|sh|c|cpp|java|rs|go|md|yml|yaml|txt|conf)$/i,
+  };
+  const iconFor = it => it.dir ? 'folder' : (Object.keys(ICONS).find(k => ICONS[k].test(it.name)) || 'file');
+  const inlineable = name => /\.(png|jpe?g|gif|webp|svg|pdf|mp4|webm|mp3|txt)$/i.test(name);
+
+  function renderCrumbs(path) {
+    const parts = path ? path.split('/') : [];
+    let acc = '';
+    const html = [`<button data-p="">${esc(ROOT_LABEL)}</button>`];
+    parts.forEach(p => { acc += (acc ? '/' : '') + p; html.push(`<span>/</span><button data-p="${esc(acc)}">${esc(p)}</button>`); });
+    $('#crumbs').innerHTML = html.join('');
+    $$('#crumbs button').forEach(b => b.onclick = () => loadFiles(b.dataset.p));
+  }
+
+  async function loadFiles(path = '') {
+    try {
+      const d = await api('/api/files?path=' + encodeURIComponent(path));
+      cwd = d.path;
+      VIEWS.files.path = ROOT_LABEL + (cwd ? '/' + cwd : '');
+      if (current === 'files') $('#prompt-path').textContent = VIEWS.files.path;
+      renderCrumbs(cwd);
+      $('#free').textContent = `${bytes(d.free)} libres sur ${bytes(d.total)}`;
+      const list = $('#files');
+      if (!d.items.length) {
+        list.innerHTML = `<li class="empty"><b>Dossier vide</b>Glisse des fichiers ici ou appuie sur « Envoyer ».</li>`;
+        return;
+      }
+      list.innerHTML = d.items.map((it, i) => `
+        <li class="file ${it.dir ? 'dir' : ''}" data-i="${i}" style="animation-delay:${Math.min(i, 15) * 18}ms">
+          <div class="ico"><svg><use href="#i-${iconFor(it)}"/></svg></div>
+          <div class="name" data-a="open">${esc(it.name)}${it.share ? '<span class="tag">partagé</span>' : ''}</div>
+          <div class="meta">${it.dir ? '' : bytes(it.size) + ' · '}${date(it.mtime)}</div>
+          <div class="tools">
+            ${it.dir ? '' : `<button class="icon-btn" title="Télécharger" data-a="dl"><svg><use href="#i-down"/></svg></button>`}
+            ${ADMIN && !it.dir ? `<button class="icon-btn" title="Partager" data-a="share"><svg><use href="#i-link"/></svg></button>` : ''}
+            ${ADMIN ? `<button class="icon-btn" title="Renommer" data-a="rename"><svg><use href="#i-edit"/></svg></button>
+            <button class="icon-btn" title="Supprimer" data-a="del"><svg><use href="#i-trash"/></svg></button>` : ''}
+          </div>
+        </li>`).join('');
+      list.onclick = e => {
+        const btn = e.target.closest('[data-a]'), row = e.target.closest('.file');
+        if (!btn || !row) return;
+        fileAction(btn.dataset.a, d.items[+row.dataset.i]);
+      };
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function fileAction(action, it) {
+    const q = encodeURIComponent(it.path);
+    try {
+      if (action === 'open') {
+        if (it.dir) return loadFiles(it.path);
+        if (inlineable(it.name)) window.open('/api/files/download?inline=1&path=' + q, '_blank');
+        else location.href = '/api/files/download?path=' + q;
+      } else if (action === 'dl') {
+        location.href = '/api/files/download?path=' + q;
+      } else if (action === 'share') {
+        const r = await api('/api/files/share', { json: { path: it.path } });
+        loadFiles(cwd); loadShares();
+        showLink(location.origin + '/s/' + r.token);
+      } else if (action === 'rename') {
+        const name = await promptBox('Renommer', it.name, 'Renommer');
+        if (!name || name === it.name) return;
+        await api('/api/files/rename', { json: { path: it.path, name } });
+        toast('Renommé'); loadFiles(cwd); if (ADMIN) loadShares();
+      } else if (action === 'del') {
+        const ok = await confirmBox('Supprimer ?', `« ${it.name} »${it.dir ? ' et tout son contenu' : ''} sera supprimé définitivement.`, 'Supprimer', true);
+        if (!ok) return;
+        await api('/api/files/delete', { json: { path: it.path } });
+        toast('Supprimé'); loadFiles(cwd); if (ADMIN) loadShares();
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  $('#btn-mkdir').onclick = async () => {
+    const name = await promptBox('Nouveau dossier', '', 'Créer');
+    if (!name) return;
+    try { await api('/api/files/mkdir', { json: { path: cwd, name } }); toast('Dossier créé'); loadFiles(cwd); }
+    catch (e) { toast(e.message, true); }
+  };
+  $('#btn-upload').onclick = () => $('#file-input').click();
+  $('#file-input').onchange = e => { uploadFiles([...e.target.files]); e.target.value = ''; };
+
+  function uploadFiles(files) {
+    if (!files.length) return;
+    const target = cwd;
+    const item = document.createElement('div');
+    item.className = 'up-item';
+    const label = files.length === 1 ? files[0].name : files.length + ' fichiers';
+    const total = files.reduce((a, f) => a + f.size, 0);
+    item.innerHTML = `<div>↑ ${esc(label)} · <span>0 %</span></div><div class="bar"><i style="width:0"></i></div>`;
+    $('#uploads').appendChild(item);
+    const fd = new FormData();
+    fd.append('path', target);
+    files.forEach(f => fd.append('files', f, f.name));
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/files/upload');
+    xhr.setRequestHeader('X-Panel', '1');
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      const p = Math.round(e.loaded / e.total * 100);
+      $('span', item).textContent = `${p} % · ${bytes(e.loaded)} / ${bytes(total)}`;
+      $('i', item).style.width = p + '%';
+    };
+    xhr.onload = () => {
+      if (xhr.status === 401) return (location.href = '/login');
+      if (xhr.status >= 200 && xhr.status < 300) toast(label + ' envoyé');
+      else { let m = "Échec de l'envoi"; try { m = JSON.parse(xhr.responseText).error || m; } catch { } toast(m, true); }
+      item.remove();
+      if (cwd === target) loadFiles(cwd);
+    };
+    xhr.onerror = () => { toast("Échec de l'envoi (connexion coupée)", true); item.remove(); };
+    xhr.send(fd);
+  }
+
+  const drop = $('#drop'), filesView = $('#view-files');
+  let dragDepth = 0;
+  filesView.addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); dragDepth++; drop.classList.add('over'); } });
+  filesView.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+  filesView.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; drop.classList.remove('over'); } });
+  filesView.addEventListener('drop', e => {
+    e.preventDefault(); dragDepth = 0; drop.classList.remove('over');
+    uploadFiles([...e.dataTransfer.files]);
+  });
+
+  async function loadShares() {
+    try {
+      const d = await api('/api/shares');
+      const el = $('#shares');
+      if (!d.shares.length) { el.innerHTML = `<div class="hint" style="margin:0">Aucun fichier partagé pour l'instant. Appuie sur l'icône lien d'un fichier pour le partager.</div>`; return; }
+      el.innerHTML = d.shares.map((s, i) => `
+        <div class="share-row">
+          <div style="min-width:0"><div class="n">${esc(s.name)}</div>
+            <div class="m">${s.exists ? bytes(s.size) : 'fichier introuvable'} · ${s.downloads} téléchargement${s.downloads > 1 ? 's' : ''}</div></div>
+          <div style="display:flex;gap:2px">
+            <button class="icon-btn" title="Copier le lien" data-c="${i}"><svg><use href="#i-link"/></svg></button>
+            <button class="icon-btn" title="Arrêter le partage" data-u="${i}"><svg><use href="#i-trash"/></svg></button>
+          </div>
+        </div>`).join('');
+      el.onclick = async e => {
+        const c = e.target.closest('[data-c]'), u = e.target.closest('[data-u]');
+        if (c) showLink(location.origin + '/s/' + d.shares[+c.dataset.c].token);
+        if (u) {
+          const s = d.shares[+u.dataset.u];
+          const ok = await confirmBox('Arrêter le partage ?', `Le lien vers « ${s.name} » ne fonctionnera plus. Le fichier est conservé.`, 'Arrêter');
+          if (!ok) return;
+          try { await api('/api/files/unshare', { json: { token: s.token } }); toast('Partage arrêté'); loadShares(); loadFiles(cwd); }
+          catch (err) { toast(err.message, true); }
+        }
+      };
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ------------------------------------------------------------ services
+  async function loadServices() {
+    try {
+      const d = await api('/api/services');
+      $('#services').innerHTML = d.services.map(s => `
+        <div class="card span-4"><div class="svc">
+          <div><div class="t"><span class="dot ${s.state === 'active' ? 'on' : 'off'}"></span>${esc(s.label)}</div>
+          <div class="s">${esc(s.name)}.service · ${esc(s.state === 'active' ? 'en marche' : s.state)}</div></div>
+          <button class="btn" data-s="${esc(s.name)}"><svg><use href="#i-refresh"/></svg>Relancer</button>
+        </div></div>`).join('');
+      $$('#services [data-s]').forEach(b => b.onclick = async () => {
+        const name = b.dataset.s;
+        if (name === 'ssh' || name === 'tailscaled') {
+          const ok = await confirmBox('Relancer ' + name + ' ?', 'Ta connexion à distance peut être coupée quelques secondes.', 'Relancer');
+          if (!ok) return;
+        }
+        b.disabled = true;
+        try { await api(`/api/services/${name}/restart`, { method: 'POST' }); toast(name + ' relancé'); }
+        catch (e) { toast(e.message, true); }
+        setTimeout(loadServices, 1200);
+      });
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ------------------------------------------------------------ système
+  let updTimer = null;
+  async function pollUpdate(start = false) {
+    clearTimeout(updTimer);
+    try {
+      const d = await api('/api/update', start ? { method: 'POST' } : {});
+      const term = $('#term');
+      const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 30;
+      if (d.log.length) term.innerHTML = d.log.map(l => esc(l)).join('\n') +
+        (d.running ? '\n<span class="p">▌</span>' : d.done != null ? `\n<span class="p">$</span> terminé (code ${d.done})` : '');
+      if (atBottom || start) term.scrollTop = term.scrollHeight;
+      const btn = $('#btn-update');
+      btn.disabled = d.running;
+      btn.lastChild.nodeValue = d.running ? 'En cours…' : 'Mettre à jour';
+      if (d.running && current === 'system') updTimer = setTimeout(pollUpdate, 1500);
+      if (!d.running && start === false && d.done === 0 && term.dataset.wasRunning === '1') toast('Mise à jour terminée');
+      term.dataset.wasRunning = d.running ? '1' : '0';
+    } catch (e) { toast(e.message, true); }
+  }
+  $('#btn-update').onclick = async () => {
+    const ok = await confirmBox('Mettre à jour le système ?', 'Le serveur télécharge et installe les mises à jour. Ça peut prendre plusieurs minutes. Tu peux fermer l\'app pendant ce temps.', 'Lancer');
+    if (ok) pollUpdate(true);
+  };
+  async function power(action) {
+    const isOff = action === 'poweroff';
+    const ok = await confirmBox(isOff ? 'Éteindre le serveur ?' : 'Redémarrer le serveur ?',
+      isOff ? 'Tu ne pourras plus le joindre à distance. Il faudra appuyer sur son bouton pour le rallumer.'
+            : 'Le panneau sera indisponible environ une à deux minutes.',
+      isOff ? 'Éteindre' : 'Redémarrer', isOff);
+    if (!ok) return;
+    try {
+      await api('/api/power/' + action, { method: 'POST' });
+      toast(isOff ? 'Extinction en cours…' : 'Redémarrage en cours…');
+      if (!isOff) waitForReturn();
+    } catch (e) { toast(e.message, true); }
+  }
+  function waitForReturn() {
+    let tries = 0;
+    const t = setInterval(async () => {
+      tries++;
+      try { const r = await fetch('/login', { cache: 'no-store' }); if (r.ok && tries > 5) { clearInterval(t); location.reload(); } } catch { }
+      if (tries > 120) clearInterval(t);
+    }, 3000);
+  }
+  $('#btn-reboot').onclick = () => power('reboot');
+  $('#btn-off').onclick = () => power('poweroff');
+
+  const COLORS = ['#38bdf8', '#367bf0', '#4ade80', '#a78bfa', '#f472b6', '#fb923c', '#facc15', '#f87171'];
+  function renderSwatches() {
+    const cur = accent().toLowerCase();
+    $('#swatches').innerHTML = COLORS.map(c => `<button class="swatch ${c === cur ? 'sel' : ''}" style="background:${c}" data-c="${c}" title="${c}"></button>`).join('');
+    $$('#swatches .swatch').forEach(b => b.onclick = () => {
+      document.documentElement.style.setProperty('--accent', b.dataset.c);
+      try { localStorage.setItem('accent', b.dataset.c); } catch { }
+      renderSwatches(); drawSpark();
+    });
+  }
+  if (ADMIN) renderSwatches();
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ADMIN) { refreshStats(); if (current === 'system') pollUpdate(); } });
+  go(ADMIN ? (location.hash || '#dash').slice(1) : 'files');
+})();

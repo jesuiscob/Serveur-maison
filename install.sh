@@ -1,0 +1,132 @@
+#!/bin/bash
+# Installation (ou mise à jour) du panneau de contrôle.
+# Usage : sudo bash install.sh
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Lance ce script avec sudo : sudo bash install.sh"; exit 1
+fi
+
+SRC="$(cd "$(dirname "$0")" && pwd)"
+USER_NAME="${SUDO_USER:-serveur}"
+HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+DEST=/opt/panel
+DATA=$DEST/data
+FILES_ROOT="$HOME_DIR/Partage"
+PORT=8080
+
+echo "==> Installation des dépendances"
+apt-get update -qq
+apt-get install -y -qq python3-flask python3-psutil python3-waitress >/dev/null
+
+echo "==> Copie de l'application dans $DEST"
+mkdir -p "$DEST" "$DATA"
+cp "$SRC/app.py" "$DEST/"
+rm -rf "$DEST/templates" "$DEST/static"
+cp -r "$SRC/templates" "$SRC/static" "$DEST/"
+chown -R root:root "$DEST"
+chmod -R u=rwX,go=rX "$DEST"
+chown "$USER_NAME": "$DATA"
+chmod 700 "$DATA"
+
+echo "==> Dossier partagé : $FILES_ROOT"
+mkdir -p "$FILES_ROOT"
+chown "$USER_NAME": "$FILES_ROOT"
+
+ask_pw() {  # ask_pw "question" -> met le résultat dans $PW (vide autorisé si $2 = vide-ok)
+  while true; do
+    read -rsp "$1" P1; echo
+    if [ -z "$P1" ] && [ "${2:-}" = "vide-ok" ]; then PW=""; return; fi
+    if [ -z "$P1" ]; then echo "  Le mot de passe ne peut pas être vide."; continue; fi
+    read -rsp "  Retape-le : " P2; echo
+    if [ "$P1" != "$P2" ]; then echo "  Les deux mots de passe ne correspondent pas."; continue; fi
+    PW="$P1"; return
+  done
+}
+
+ADMIN_PW=""
+if [ -f "$DATA/config.json" ]; then
+  read -rp "Changer le mot de passe ADMIN du panneau ? [o/N] " r
+  if [[ "$r" =~ ^[oOyY] ]]; then ask_pw "Nouveau mot de passe admin : "; ADMIN_PW="$PW"; fi
+else
+  ask_pw "Choisis le mot de passe ADMIN du panneau : "; ADMIN_PW="$PW"
+fi
+
+GUEST_ACTION=keep; GUEST_PW=""
+echo
+echo "Accès invité : un 2e mot de passe qui donne accès UNIQUEMENT au dossier $FILES_ROOT/Classe"
+echo "(envoyer et télécharger des fichiers, sans pouvoir supprimer ni voir le reste)."
+read -rp "Configurer l'accès invité ? [o/N] " r
+if [[ "$r" =~ ^[oOyY] ]]; then
+  ask_pw "Mot de passe invité (laisse vide pour DÉSACTIVER l'accès invité) : " vide-ok
+  if [ -z "$PW" ]; then GUEST_ACTION=off; else GUEST_ACTION=set; GUEST_PW="$PW"; fi
+fi
+
+ADMIN_PW="$ADMIN_PW" GUEST_PW="$GUEST_PW" GUEST_ACTION="$GUEST_ACTION" USER_NAME="$USER_NAME" \
+FILES_ROOT="$FILES_ROOT" PORT="$PORT" DATA="$DATA" python3 - <<'PY2'
+import json, os, secrets
+from werkzeug.security import generate_password_hash, check_password_hash
+path = os.path.join(os.environ["DATA"], "config.json")
+try:
+    cfg = json.load(open(path))
+except (FileNotFoundError, json.JSONDecodeError):
+    cfg = {}
+cfg.setdefault("secret_key", secrets.token_hex(32))
+cfg.setdefault("guest_folder", "Classe")
+cfg.setdefault("guest_max_mb", 2048)
+cfg.update(files_root=os.environ["FILES_ROOT"], user=os.environ["USER_NAME"], port=int(os.environ["PORT"]))
+changed = False
+if os.environ["ADMIN_PW"]:
+    cfg["password_hash"] = generate_password_hash(os.environ["ADMIN_PW"]); changed = True
+action = os.environ["GUEST_ACTION"]
+if action == "set":
+    if check_password_hash(cfg["password_hash"], os.environ["GUEST_PW"]):
+        print("  ✗ Le mot de passe invité doit être différent du mot de passe admin. Accès invité inchangé.")
+    else:
+        cfg["guest_password_hash"] = generate_password_hash(os.environ["GUEST_PW"]); changed = True
+        print("  ✓ Accès invité activé.")
+elif action == "off":
+    cfg.pop("guest_password_hash", None); changed = True
+    print("  ✓ Accès invité désactivé.")
+if changed:
+    cfg["secret_key"] = secrets.token_hex(32)  # déconnecte toutes les sessions ouvertes
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+os.chmod(path, 0o600)
+PY2
+unset P1 P2 PW ADMIN_PW GUEST_PW
+chown "$USER_NAME": "$DATA/config.json"
+mkdir -p "$FILES_ROOT/Classe"
+chown "$USER_NAME": "$FILES_ROOT/Classe"
+[ -f "$DATA/shares.json" ] || { echo '{}' > "$DATA/shares.json"; chown "$USER_NAME": "$DATA/shares.json"; }
+
+echo "==> Droits pour les boutons (redémarrer, éteindre, mises à jour, services)"
+install -o root -g root -m 755 "$SRC/panel-helper" /usr/local/sbin/panel-helper
+echo "$USER_NAME ALL=(root) NOPASSWD: /usr/local/sbin/panel-helper" > /tmp/panel.sudoers
+visudo -cf /tmp/panel.sudoers >/dev/null
+install -o root -g root -m 440 /tmp/panel.sudoers /etc/sudoers.d/panel
+rm -f /tmp/panel.sudoers
+touch /var/log/panel-update.log
+chmod 644 /var/log/panel-update.log
+
+echo "==> Service au démarrage"
+sed "s/__USER__/$USER_NAME/" "$SRC/panel.service" > /etc/systemd/system/panel.service
+systemctl daemon-reload
+systemctl enable panel >/dev/null 2>&1
+systemctl restart panel
+sleep 2
+
+if systemctl is-active --quiet panel; then
+  LAN_IP=$(ip -4 -o addr show scope global | grep -v tailscale | awk '{print $4}' | cut -d/ -f1 | head -n1)
+  TS_IP=$(tailscale ip -4 2>/dev/null | head -n1 || true)
+  echo
+  echo "  ✓ Panneau installé et lancé."
+  echo "    Chez toi      : http://$LAN_IP:$PORT"
+  [ -n "$TS_IP" ] && echo "    De partout    : http://$TS_IP:$PORT  (Tailscale activé sur l'appareil)"
+  echo "    Fichiers      : $FILES_ROOT"
+  echo
+else
+  echo "  ✗ Le panneau ne démarre pas. Voici les dernières lignes du journal :"
+  journalctl -u panel -n 30 --no-pager
+  exit 1
+fi

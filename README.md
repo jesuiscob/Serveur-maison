@@ -1,0 +1,99 @@
+# 🖥️ Serveur maison
+
+Un vieux PC qui dormait dans un coin, transformé en **serveur Linux accessible de partout**,
+avec son propre **panneau de gestion web** au style terminal.
+
+Projet personnel réalisé en décembre 2026, pendant ma première année de BTS CIEL
+(option A : informatique et réseaux).
+
+![Tableau de bord](docs/tableau-de-bord.png)
+
+---
+
+## Ce que j'ai mis en place
+
+| Domaine | Réalisation |
+|---|---|
+| **Système** | Installation de Kali Linux sur un ancien PC fixe, mises à jour, désactivation de la mise en veille, fonctionnement sans écran ni clavier |
+| **Accès à distance** | SSH avec authentification par clé (ed25519) depuis Windows, bureau à distance graphique (xrdp / RDP) depuis PC et iPhone |
+| **Réseau local** | Adresse IP fixe grâce à un bail DHCP statique sur la box |
+| **Accès depuis l'extérieur** | VPN maillé avec Tailscale, sans ouvrir de port sur la box |
+| **Publication web** | Panneau accessible en HTTPS depuis Internet via Tailscale Funnel |
+| **Services** | Panneau lancé automatiquement au démarrage grâce à un service systemd |
+
+## Le panneau de gestion
+
+Une application web (Python / Flask) qui s'installe sur le serveur et s'utilise depuis
+un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vraie application.
+
+- **Tableau de bord** : processeur, mémoire, disque, température, débit réseau et processus les plus actifs, en temps réel
+- **Fichiers** : envoi (avec glisser-déposer et barre de progression), téléchargement, dossiers, renommage, suppression
+- **Liens de partage** : un lien par fichier, avec un compteur de téléchargements
+- **Services** : état de SSH, du bureau à distance et de Tailscale, avec un bouton pour les relancer
+- **Système** : mises à jour avec journal en direct, redémarrage et extinction
+- **Accès invité** : un second mot de passe qui ne donne accès qu'à un dossier partagé, pour que ma classe puisse s'échanger des fichiers
+
+| Fichiers | Accès invité (mobile) | Connexion |
+|---|---|---|
+| ![Fichiers](docs/fichiers.png) | ![Invité](docs/invite-mobile.png) | ![Connexion](docs/connexion.png) |
+
+## Sécurité
+
+- Mots de passe stockés **hachés** (jamais en clair), et absents du dépôt : ils sont créés pendant l'installation
+- Blocage pendant 5 minutes après 5 essais ratés, en se basant sur l'adresse réelle du visiteur, même derrière le relais Tailscale
+- L'application tourne avec un **utilisateur normal**, pas en root. Les actions sensibles (redémarrer, mettre à jour, relancer un service) passent par un petit script dont la liste d'actions est **fermée**, autorisé via `sudoers`
+- Les invités sont **enfermés dans leur dossier** : ils ne peuvent ni en sortir, ni supprimer, ni renommer, ni voir le reste du serveur
+- Les actions de modification exigent un en-tête spécial, ce qui bloque les requêtes envoyées depuis un autre site
+- SSH et le bureau à distance ne sont **pas** publiés sur Internet : ils restent accessibles uniquement via Tailscale
+
+## Architecture
+
+```
+iPhone / PC ──► Internet ──► Tailscale Funnel (HTTPS) ──┐
+                                                         ▼
+iPhone / PC ──► VPN Tailscale ──────────────────► Serveur Kali Linux
+                                                   ├─ panneau web (Flask, port 8080, systemd)
+PC Windows ──► réseau local ─── SSH (clé) ────────► ├─ SSH
+                              └─ RDP ─────────────► └─ xrdp (bureau à distance)
+```
+
+## Installation
+
+Sur le serveur (Debian, Kali ou Ubuntu) :
+
+```bash
+git clone https://github.com/jesuiscob/serveur-maison.git
+cd serveur-maison
+sudo bash install.sh
+```
+
+Le script installe les dépendances, demande le mot de passe administrateur (et, si on le
+souhaite, un mot de passe invité), puis lance le panneau sur le port 8080.
+
+Pour le rendre accessible depuis Internet avec Tailscale :
+
+```bash
+sudo tailscale funnel --bg 8080
+```
+
+## Un problème que j'ai dû résoudre
+
+Après la première grosse mise à jour, le serveur a redémarré avec son disque **monté en
+lecture seule** : l'interface graphique et le réseau ne démarraient plus.
+
+En analysant les journaux (`dmesg`, `journalctl`, `systemctl --failed`), j'ai vérifié que
+le disque n'avait aucune erreur matérielle, et que c'était le service qui repasse le disque
+en écriture au démarrage (`systemd-remount-fs`) qui ne s'était pas lancé. J'ai remonté le
+disque en écriture, rechargé la configuration de systemd, terminé la configuration des
+paquets, puis vérifié après un redémarrage que tout était rentré dans l'ordre.
+
+## Technologies
+
+Linux (Kali) · Bash · systemd · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript
+
+## Comment ce projet a été réalisé
+
+J'ai fait moi-même l'installation du serveur, la configuration réseau et l'accès à distance,
+la mise en ligne, les tests et le dépannage, en étant accompagné pas à pas par une IA
+(Claude). Le code de l'application a été écrit avec l'aide de cette IA, à partir de mes
+idées et de mes demandes.
