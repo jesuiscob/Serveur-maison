@@ -109,6 +109,32 @@ rm -f /tmp/panel.sudoers
 touch /var/log/panel-update.log
 chmod 644 /var/log/panel-update.log
 
+echo
+if command -v docker >/dev/null 2>&1; then
+  echo "==> Labo pentest : Docker est déjà installé."
+  INSTALL_LAB=""
+  read -rp "Pré-télécharger les machines du labo maintenant ? [o/N] " r
+  [[ "$r" =~ ^[oOyY] ]] && INSTALL_LAB=pull
+else
+  echo "Labo pentest : installe Docker pour lancer des sites volontairement vulnérables"
+  echo "(DVWA, OWASP Juice Shop) depuis l'onglet « Labo ». Environ 1,5 Go d'espace disque."
+  read -rp "Installer le labo pentest ? [o/N] " r
+  INSTALL_LAB=""
+  [[ "$r" =~ ^[oOyY] ]] && INSTALL_LAB=install
+fi
+if [ "$INSTALL_LAB" = install ]; then
+  echo "==> Installation de Docker"
+  apt-get install -y -qq docker.io >/dev/null
+  systemctl enable --now docker >/dev/null 2>&1
+fi
+if [ -n "$INSTALL_LAB" ]; then
+  echo "==> Téléchargement des machines du labo (quelques minutes)"
+  docker pull vulnerables/web-dvwa || echo "  ! DVWA sera téléchargé au premier démarrage"
+  docker pull bkimminich/juice-shop || echo "  ! Juice Shop sera téléchargé au premier démarrage"
+fi
+touch /var/log/panel-lab.log
+chmod 644 /var/log/panel-lab.log
+
 echo "==> Service au démarrage"
 sed "s/__USER__/$USER_NAME/" "$SRC/panel.service" > /etc/systemd/system/panel.service
 systemctl daemon-reload

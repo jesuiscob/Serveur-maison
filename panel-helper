@@ -2,6 +2,21 @@
 # Actions autorisées pour le panneau (exécuté avec sudo, liste fermée).
 set -u
 LOG=/var/log/panel-update.log
+LAB_LOG=/var/log/panel-lab.log
+LAB_HOURS=4   # arrêt automatique d'une machine du labo après ce délai
+
+# ---- machines du labo : nom -> image, port publié, port interne, mémoire max
+lab_conf() {
+  case "$1" in
+    dvwa)  IMG=vulnerables/web-dvwa;   PORT=8081; INNER=80;   MEM=400m ;;
+    juice) IMG=bkimminich/juice-shop;  PORT=8082; INNER=3000; MEM=600m ;;
+    *) echo "Machine inconnue" >&2; exit 2 ;;
+  esac
+}
+need_docker() {
+  command -v docker >/dev/null 2>&1 || { echo "nodocker"; exit 4; }
+}
+
 case "${1:-}" in
   reboot)   exec /usr/bin/systemctl reboot ;;
   poweroff) exec /usr/bin/systemctl poweroff ;;
@@ -23,5 +38,46 @@ case "${1:-}" in
       echo "== $(date '+%H:%M:%S') : fin"
       echo "__DONE__ $code"
     } > "$LOG" 2>&1 < /dev/null ;;
-  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update" >&2; exit 1 ;;
+
+  # ------------------------------------------------------------ labo pentest
+  lab-status)
+    need_docker
+    for n in dvwa juice; do
+      if systemctl is-active --quiet "lab-start-$n"; then state=starting
+      elif [ -n "$(docker ps -q --filter "name=^lab-$n\$")" ]; then state=running
+      elif [ -f "/run/panel-lab-$n.err" ]; then state=error
+      else state=stopped; fi
+      started=$(cat "/run/panel-lab-$n.started" 2>/dev/null || echo 0)
+      echo "$n $state $started $LAB_HOURS"
+    done ;;
+  lab-start)
+    need_docker; lab_conf "${2:-}"
+    systemctl is-active --quiet "lab-start-$2" && exit 0
+    rm -f "/run/panel-lab-$2.err"
+    systemctl reset-failed "lab-start-$2" 2>/dev/null || true
+    exec /usr/bin/systemd-run --quiet --unit="lab-start-$2" --collect /usr/local/sbin/panel-helper lab-run "$2" ;;
+  lab-run)
+    need_docker; lab_conf "${2:-}"
+    {
+      echo "== $(date '+%d/%m/%Y %H:%M:%S') : démarrage de $2"
+      if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+        echo "Téléchargement de l'image $IMG (première fois, ça peut être long)…"
+        docker pull -q "$IMG" || { echo "échec du téléchargement"; touch "/run/panel-lab-$2.err"; exit 1; }
+      fi
+      docker rm -f "lab-$2" >/dev/null 2>&1
+      docker run -d --rm --name "lab-$2" --memory "$MEM" -p "$PORT:$INNER" "$IMG" \
+        || { echo "échec du démarrage"; touch "/run/panel-lab-$2.err"; exit 1; }
+      date +%s > "/run/panel-lab-$2.started"
+      systemctl stop "lab-autostop-$2.timer" 2>/dev/null || true
+      systemd-run --quiet --unit="lab-autostop-$2" --on-active="${LAB_HOURS}h" --collect /usr/bin/docker stop "lab-$2"
+      echo "== $2 en marche sur le port $PORT"
+    } >> "$LAB_LOG" 2>&1 < /dev/null ;;
+  lab-stop)
+    need_docker; lab_conf "${2:-}"
+    systemctl stop "lab-autostop-$2.timer" 2>/dev/null || true
+    rm -f "/run/panel-lab-$2.err"
+    docker stop -t 5 "lab-$2" >/dev/null 2>&1 || true
+    echo "== $(date '+%d/%m/%Y %H:%M:%S') : arrêt de $2" >> "$LAB_LOG" ;;
+
+  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update|lab-status|lab-start <m>|lab-stop <m>" >&2; exit 1 ;;
 esac

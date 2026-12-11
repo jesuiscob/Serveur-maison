@@ -22,7 +22,8 @@ DATA = Path(os.environ.get("PANEL_DATA", BASE / "data"))
 CONFIG = json.loads((DATA / "config.json").read_text())
 ROOT = Path(CONFIG["files_root"]).resolve()
 SHARES_FILE = DATA / "shares.json"
-HELPER = "/usr/local/sbin/panel-helper"
+HELPER = os.environ.get("PANEL_HELPER", "/usr/local/sbin/panel-helper")
+SUDO = [] if os.environ.get("PANEL_NO_SUDO") else ["sudo", "-n"]
 UPDATE_LOG = Path("/var/log/panel-update.log")
 SERVICES = {"ssh": "Accès SSH", "xrdp": "Bureau à distance", "tailscaled": "Tailscale"}
 PORT = int(CONFIG.get("port", 8080))
@@ -106,7 +107,7 @@ def admin_required(f):
 
 
 def helper(*args, wait=True):
-    cmd = ["sudo", "-n", HELPER, *args]
+    cmd = [*SUDO, HELPER, *args]
     if not wait:
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return 0, ""
@@ -335,6 +336,63 @@ def update():
             done = int(line.split()[1])
     return jsonify(running=update_running(), done=done,
                    log=[l for l in lines if not l.startswith("__DONE__")][-200:])
+
+
+# ---------------------------------------------------------------- labo pentest
+LABS = {
+    "dvwa": {
+        "name": "DVWA", "port": 8081,
+        "desc": "Damn Vulnerable Web Application : un site rempli de failles classiques, "
+                "avec 4 niveaux de difficulté.",
+        "topics": ["Injection SQL", "XSS", "Injection de commandes", "Upload", "CSRF", "Force brute"],
+        "tips": ["Identifiants : admin / password",
+                 "Au premier lancement, clique sur « Create / Reset Database » puis reconnecte-toi",
+                 "Change la difficulté dans « DVWA Security » (low → impossible)"],
+    },
+    "juice": {
+        "name": "OWASP Juice Shop", "port": 8082,
+        "desc": "Une fausse boutique en ligne moderne avec plus de 100 défis classés par étoiles.",
+        "topics": ["OWASP Top 10", "API", "Authentification", "Logique métier", "JWT"],
+        "tips": ["Premier défi : trouver la page cachée du tableau des scores",
+                 "Ouvre les outils de développement du navigateur (F12) et lis le code",
+                 "Burp Suite est ton meilleur ami ici"],
+    },
+}
+
+
+@app.route("/api/lab")
+@admin_required
+def lab():
+    code, out = helper("lab-status")
+    if code == 4 or out.strip() == "nodocker":
+        return jsonify(docker=False, labs=[])
+    if code != 0:
+        return jsonify(error=out or "Impossible de lire l'état du labo"), 500
+    states = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in LABS:
+            started = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            hours = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 4
+            left = max(0, hours * 3600 - int(time.time() - started)) if started and parts[1] == "running" else None
+            states[parts[0]] = {"state": parts[1], "left": left}
+    ips = ip_addresses()
+    lan = next((i["ip"] for i in ips if not i["iface"].startswith("tailscale") and not i["iface"].startswith("docker")
+                and not i["iface"].startswith("br-") and not i["iface"].startswith("veth")), None)
+    ts = next((i["ip"] for i in ips if i["iface"].startswith("tailscale")), None)
+    labs = [dict(id=k, **v, **states.get(k, {"state": "stopped", "left": None})) for k, v in LABS.items()]
+    return jsonify(docker=True, labs=labs, lan=lan, ts=ts)
+
+
+@app.route("/api/lab/<name>/<action>", methods=["POST"])
+@admin_required
+def lab_action(name, action):
+    if name not in LABS or action not in ("start", "stop"):
+        abort(400)
+    code, out = helper("lab-" + action, name)
+    if code != 0:
+        return jsonify(error=out or "Action impossible"), 500
+    return jsonify(ok=True)
 
 
 # ---------------------------------------------------------------- fichiers (API)

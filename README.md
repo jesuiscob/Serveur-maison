@@ -31,11 +31,30 @@ un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vra
 - **Liens de partage** : un lien par fichier, avec un compteur de téléchargements
 - **Services** : état de SSH, du bureau à distance et de Tailscale, avec un bouton pour les relancer
 - **Système** : mises à jour avec journal en direct, redémarrage et extinction
+- **Labo pentest** : des sites volontairement vulnérables (DVWA, OWASP Juice Shop) lancés à la demande dans Docker pour s'entraîner au test d'intrusion
 - **Accès invité** : un second mot de passe qui ne donne accès qu'à un dossier partagé, pour que ma classe puisse s'échanger des fichiers
 
 | Fichiers | Accès invité (mobile) | Connexion |
 |---|---|---|
 | ![Fichiers](docs/fichiers.png) | ![Invité](docs/invite-mobile.png) | ![Connexion](docs/connexion.png) |
+
+## Labo pentest
+
+Pour m'entraîner au test d'intrusion, le panneau peut démarrer et arrêter d'un clic des
+applications **volontairement vulnérables**, isolées dans des conteneurs Docker :
+
+| Machine | Ce qu'on y travaille | Port |
+|---|---|---|
+| [DVWA](https://github.com/digininja/DVWA) | injection SQL, XSS, injection de commandes, upload, CSRF, force brute | 8081 |
+| [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) | OWASP Top 10, API, authentification, JWT (plus de 100 défis) | 8082 |
+
+![Labo](docs/labo.png)
+
+Précautions prises :
+- les machines ne sont **jamais publiées sur Internet** : seul le panneau passe par Tailscale Funnel, le labo n'est joignable que sur le réseau local et via le VPN ;
+- elles ne tournent que **quand je m'entraîne**, et s'arrêtent **automatiquement au bout de 4 heures** ;
+- la mémoire de chaque conteneur est **limitée**, pour ne pas gêner le reste du serveur (environ 3 Go de RAM) ;
+- seul l'administrateur peut les piloter.
 
 ## Sécurité
 
@@ -49,12 +68,13 @@ un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vra
 ## Architecture
 
 ```
-iPhone / PC ──► Internet ──► Tailscale Funnel (HTTPS) ──┐
+iPhone / PC ──► Internet ──► Tailscale Funnel (HTTPS) ──┐   (panneau uniquement)
                                                          ▼
 iPhone / PC ──► VPN Tailscale ──────────────────► Serveur Kali Linux
                                                    ├─ panneau web (Flask, port 8080, systemd)
 PC Windows ──► réseau local ─── SSH (clé) ────────► ├─ SSH
-                              └─ RDP ─────────────► └─ xrdp (bureau à distance)
+                              ├─ RDP ─────────────► ├─ xrdp (bureau à distance)
+                              └─ navigateur ──────► └─ labo Docker : DVWA :8081, Juice Shop :8082
 ```
 
 ## Installation
@@ -68,7 +88,8 @@ sudo bash install.sh
 ```
 
 Le script installe les dépendances, demande le mot de passe administrateur (et, si on le
-souhaite, un mot de passe invité), puis lance le panneau sur le port 8080.
+souhaite, un mot de passe invité), propose d'installer le labo pentest (Docker), puis lance
+le panneau sur le port 8080.
 
 Pour le rendre accessible depuis Internet avec Tailscale :
 
@@ -89,7 +110,7 @@ paquets, puis vérifié après un redémarrage que tout était rentré dans l'or
 
 ## Technologies
 
-Linux (Kali) · Bash · systemd · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript
+Linux (Kali) · Bash · systemd · Docker · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript
 
 ## Comment ce projet a été réalisé
 

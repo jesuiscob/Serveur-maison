@@ -93,6 +93,7 @@
     dash: { path: '~/tableau-de-bord', cmd: 'htop' },
     files: { path: ROOT_LABEL, cmd: 'ls -la' },
     services: { path: '~/services', cmd: 'systemctl status' },
+    lab: { path: '~/labo', cmd: 'docker ps' },
     system: { path: '~/système', cmd: 'sudo apt full-upgrade' },
   };
   let current = 'dash', typing = null;
@@ -114,6 +115,7 @@
     if (view === 'files') { loadFiles(cwd); if (ADMIN) loadShares(); }
     if (view === 'services') loadServices();
     if (view === 'system') pollUpdate();
+    if (view === 'lab') loadLab();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   $$('[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -383,6 +385,51 @@
         catch (e) { toast(e.message, true); }
         setTimeout(loadServices, 1200);
       });
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ------------------------------------------------------------ labo
+  const STATE_LABEL = { running: 'en marche', starting: 'démarrage…', stopped: 'arrêtée', error: 'erreur' };
+  let labTimer = null;
+  const hm = s => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ' h ' : '') + m + ' min'; };
+  async function loadLab() {
+    clearTimeout(labTimer);
+    try {
+      const d = await api('/api/lab');
+      const el = $('#labs');
+      if (!d.docker) {
+        el.innerHTML = `<div class="card span-12"><h3>Docker n'est pas installé</h3>
+          <p class="hint" style="margin:0">Sur le serveur, relance <b>cd ~/Serveur-maison &amp;&amp; sudo bash install.sh</b>
+          et réponds <b>o</b> à « Installer le labo pentest ? ».</p></div>`;
+        return;
+      }
+      el.innerHTML = d.labs.map(l => {
+        const urls = [d.lan && ['chez toi', `http://${d.lan}:${l.port}`], d.ts && ['via Tailscale', `http://${d.ts}:${l.port}`]].filter(Boolean);
+        const on = l.state === 'running', busy = l.state === 'starting';
+        return `<div class="card span-6 lab">
+          <h4>${esc(l.name)} <span class="badge ${l.state}">${STATE_LABEL[l.state] || esc(l.state)}</span></h4>
+          <div class="desc">${esc(l.desc)}</div>
+          <div class="chips">${l.topics.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>
+          ${on ? `<div class="links">${urls.map(([lbl, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(u)} <span>${lbl} ↗</span></a>`).join('')}</div>` : ''}
+          ${busy ? `<p class="hint" style="margin:0 0 14px">Premier lancement : téléchargement de la machine, ça peut prendre quelques minutes…</p>` : ''}
+          ${l.state === 'error' ? `<p class="hint" style="margin:0 0 14px;color:var(--bad)">Le démarrage a échoué. Détails dans /var/log/panel-lab.log sur le serveur.</p>` : ''}
+          <ul class="tips">${l.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+          <div class="foot">
+            <span class="timer">${on && l.left != null ? '⏱ arrêt auto dans ' + hm(l.left) : 'port ' + l.port}</span>
+            ${on ? `<button class="btn danger" data-lab="${l.id}" data-act="stop"><svg><use href="#i-stop"/></svg>Arrêter</button>`
+                 : `<button class="btn primary" data-lab="${l.id}" data-act="start" ${busy ? 'disabled' : ''}><svg><use href="#i-play"/></svg>${busy ? 'Démarrage…' : 'Démarrer'}</button>`}
+          </div>
+        </div>`;
+      }).join('');
+      $$('#labs [data-lab]').forEach(b => b.onclick = async () => {
+        b.disabled = true;
+        try {
+          await api(`/api/lab/${b.dataset.lab}/${b.dataset.act}`, { method: 'POST' });
+          toast(b.dataset.act === 'start' ? 'Démarrage lancé' : 'Machine arrêtée');
+        } catch (e) { toast(e.message, true); }
+        setTimeout(loadLab, 800);
+      });
+      if (current === 'lab') labTimer = setTimeout(loadLab, d.labs.some(l => l.state === 'starting') ? 2500 : 20000);
     } catch (e) { toast(e.message, true); }
   }
 

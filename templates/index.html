@@ -16,6 +16,9 @@
     <symbol id="i-zip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
     <symbol id="i-svc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></symbol>
+    <symbol id="i-lab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
     <symbol id="i-sys" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
@@ -36,6 +39,7 @@
     <button class="nav-btn active admin-only" data-view="dash"><svg><use href="#i-dash"/></svg>Tableau de bord</button>
     <button class="nav-btn" data-view="files"><svg><use href="#i-folder"/></svg>Fichiers</button>
     <button class="nav-btn admin-only" data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
+    <button class="nav-btn admin-only" data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
     <button class="nav-btn admin-only" data-view="system"><svg><use href="#i-sys"/></svg>Système</button>
     <div class="spacer"></div>
     <a class="nav-btn logout" href="/logout"><svg><use href="#i-out"/></svg>Déconnexion</a>
@@ -107,6 +111,16 @@
       <div class="grid stagger" id="services"></div>
     </section>
 
+    <!-- ======================= LABO ======================= -->
+    <section class="view" id="view-lab">
+      <div class="lab-warn">
+        <b>⚠ Machines volontairement vulnérables.</b> Elles ne sont accessibles que chez toi et via Tailscale,
+        jamais depuis ton adresse publique. Chacune s'arrête toute seule au bout de 4 h.
+        Ne t'entraîne que sur ces machines ou sur des plateformes prévues pour ça.
+      </div>
+      <div class="grid stagger" id="labs"></div>
+    </section>
+
     <!-- ======================= SYSTÈME ======================= -->
     <section class="view" id="view-system">
       <div class="grid stagger">
@@ -134,11 +148,12 @@
   <button class="active" data-view="dash"><svg><use href="#i-dash"/></svg>Accueil</button>
   <button data-view="files"><svg><use href="#i-folder"/></svg>Fichiers</button>
   <button data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
+  <button data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
   <button data-view="system"><svg><use href="#i-sys"/></svg>Système</button>
 </nav>
 
 <div class="modal-wrap" id="modal"><div class="modal" id="modal-box"></div></div>
 <div class="toasts" id="toasts"></div>
-<script src="{{ url_for('static', filename='app.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=3"></script>
 </body>
 </html>
