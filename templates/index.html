@@ -19,6 +19,8 @@
     <symbol id="i-lab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
     <symbol id="i-sys" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
@@ -40,7 +42,8 @@
     <button class="nav-btn" data-view="files"><svg><use href="#i-folder"/></svg>Fichiers</button>
     <button class="nav-btn admin-only" data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
     <button class="nav-btn admin-only" data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
-    <button class="nav-btn admin-only" data-view="system"><svg><use href="#i-sys"/></svg>Système</button>
+    <button class="nav-btn admin-only" data-view="term"><svg><use href="#i-sys"/></svg>Terminal</button>
+    <button class="nav-btn admin-only" data-view="system"><svg><use href="#i-gear"/></svg>Système</button>
     <div class="spacer"></div>
     <a class="nav-btn logout" href="/logout"><svg><use href="#i-out"/></svg>Déconnexion</a>
   </aside>
@@ -121,6 +124,38 @@
       <div class="grid stagger" id="labs"></div>
     </section>
 
+    <!-- ======================= TERMINAL ======================= -->
+    <section class="view" id="view-term">
+      <div class="card term-gate" id="term-blocked" hidden>
+        <div class="big-ico"><svg><use href="#i-lock"/></svg></div>
+        <h4>Terminal indisponible depuis Internet</h4>
+        <p>Pour ta sécurité, le terminal ne s'ouvre que chez toi ou via Tailscale. Utilise une de ces adresses :</p>
+        <div class="gate-links" id="term-urls"></div>
+      </div>
+      <form class="card term-gate" id="term-lock" hidden autocomplete="off">
+        <div class="big-ico"><svg><use href="#i-lock"/></svg></div>
+        <h4>Terminal verrouillé</h4>
+        <p>Le terminal donne un accès complet au serveur. Confirme ton mot de passe admin pour l'ouvrir (valable 2 h).</p>
+        <input class="field" type="password" id="term-pw" placeholder="mot de passe admin" autocomplete="current-password">
+        <button class="btn primary" type="submit">Déverrouiller</button>
+      </form>
+      <div id="term-wrap" hidden>
+        <div class="term-bar">
+          <div class="term-tabs" id="term-tabs"></div>
+          <div class="actions">
+            <button class="btn" id="term-new"><svg><use href="#i-plus"/></svg>Session</button>
+            <button class="btn" id="term-lockbtn" title="Verrouiller"><svg><use href="#i-lock"/></svg></button>
+          </div>
+        </div>
+        <div class="xterm-box" id="xterm"></div>
+        <div class="keys" id="term-keys">
+          <button data-k="esc">Échap</button><button data-k="tab">Tab</button><button data-k="ctrl" class="mod">Ctrl</button>
+          <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+          <button data-k="^c">^C</button><button data-k="|">|</button><button data-k="-">-</button><button data-k="/">/</button><button data-k="~">~</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ======================= SYSTÈME ======================= -->
     <section class="view" id="view-system">
       <div class="grid stagger">
@@ -149,11 +184,15 @@
   <button data-view="files"><svg><use href="#i-folder"/></svg>Fichiers</button>
   <button data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
   <button data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
-  <button data-view="system"><svg><use href="#i-sys"/></svg>Système</button>
+  <button data-view="term"><svg><use href="#i-sys"/></svg>Terminal</button>
+  <button data-view="system"><svg><use href="#i-gear"/></svg>Système</button>
 </nav>
 
 <div class="modal-wrap" id="modal"><div class="modal" id="modal-box"></div></div>
 <div class="toasts" id="toasts"></div>
-<script src="{{ url_for('static', filename='app.js') }}?v=3"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm.css') }}">
+<script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=4"></script>
 </body>
 </html>

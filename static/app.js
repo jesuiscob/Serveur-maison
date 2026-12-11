@@ -94,6 +94,7 @@
     files: { path: ROOT_LABEL, cmd: 'ls -la' },
     services: { path: '~/services', cmd: 'systemctl status' },
     lab: { path: '~/labo', cmd: 'docker ps' },
+    term: { path: '~', cmd: 'zsh' },
     system: { path: '~/système', cmd: 'sudo apt full-upgrade' },
   };
   let current = 'dash', typing = null;
@@ -116,6 +117,7 @@
     if (view === 'services') loadServices();
     if (view === 'system') pollUpdate();
     if (view === 'lab') loadLab();
+    if (view === 'term') openTermView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   $$('[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -433,6 +435,147 @@
     } catch (e) { toast(e.message, true); }
   }
 
+  // ------------------------------------------------------------ terminal
+  const TERMS = {};          // id -> { xt, fit, el, pos, alive, queue }
+  let activeTid = null, ctrlOn = false, termState = null;
+  const mobile = () => window.matchMedia('(max-width: 760px)').matches;
+  function termTheme() {
+    const a = accent();
+    return {
+      background: '#030406', foreground: '#d9dfea', cursor: a, cursorAccent: '#030406',
+      selectionBackground: a + '55', black: '#1b1f27', red: '#f87171', green: '#4ade80', yellow: '#fbbf24',
+      blue: '#367bf0', magenta: '#c084fc', cyan: '#38bdf8', white: '#d9dfea', brightBlack: '#5b6478',
+      brightRed: '#fca5a5', brightGreen: '#86efac', brightYellow: '#fde68a', brightBlue: '#60a5fa',
+      brightMagenta: '#d8b4fe', brightCyan: '#7dd3fc', brightWhite: '#ffffff',
+    };
+  }
+  function showTermPane(which) {
+    $('#term-blocked').hidden = which !== 'blocked';
+    $('#term-lock').hidden = which !== 'lock';
+    $('#term-wrap').hidden = which !== 'wrap';
+    if (which === 'lock') setTimeout(() => $('#term-pw').focus(), 80);
+  }
+  async function openTermView() {
+    try { termState = await api('/api/term/status'); } catch (e) { return toast(e.message, true); }
+    if (!termState.allowed) {
+      const urls = [termState.lan && `http://${termState.lan}:${location.port || 8080}`, termState.ts && `http://${termState.ts}:${location.port || 8080}`].filter(Boolean);
+      $('#term-urls').innerHTML = urls.map(u => `<a href="${u}">${esc(u)}</a>`).join('');
+      return showTermPane('blocked');
+    }
+    if (!termState.unlocked) return showTermPane('lock');
+    showTermPane('wrap');
+    try { await document.fonts.load('14px "JetBrains Mono"'); } catch { }
+    for (const id of termState.sessions) if (!TERMS[id]) attachTerm(id);
+    if (!Object.keys(TERMS).length) await newTerm();
+    else selectTerm(activeTid && TERMS[activeTid] ? activeTid : Object.keys(TERMS)[0]);
+  }
+  $('#term-lock').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api('/api/term/unlock', { json: { password: $('#term-pw').value } });
+      $('#term-pw').value = '';
+      toast('Terminal déverrouillé pour 2 h');
+      openTermView();
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#term-lockbtn').onclick = async () => {
+    try { await api('/api/term/lock', { method: 'POST' }); } catch { }
+    Object.values(TERMS).forEach(t => t.paused = true);
+    showTermPane('lock');
+  };
+  async function newTerm() {
+    try { const r = await api('/api/term/new', { method: 'POST' }); attachTerm(r.id); selectTerm(r.id); }
+    catch (e) { toast(e.message, true); }
+  }
+  $('#term-new').onclick = newTerm;
+
+  function attachTerm(id) {
+    const el = document.createElement('div');
+    el.style.height = '100%'; el.hidden = true;
+    $('#xterm').appendChild(el);
+    const xt = new Terminal({
+      fontFamily: '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace', fontSize: mobile() ? 12 : 14,
+      lineHeight: 1.15, cursorBlink: true, cursorStyle: 'bar', theme: termTheme(), scrollback: 5000,
+      allowProposedApi: false, macOptionIsMeta: true,
+    });
+    const fit = new FitAddon.FitAddon();
+    xt.loadAddon(fit);
+    xt.open(el);
+    const t = TERMS[id] = { xt, fit, el, pos: 0, alive: true, paused: false, chain: Promise.resolve() };
+    xt.onData(d => {
+      if (ctrlOn && d.length === 1) {
+        const c = d.toUpperCase().charCodeAt(0);
+        if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
+        setCtrl(false);
+      }
+      sendTerm(id, d);
+    });
+    xt.onResize(({ cols, rows }) => api(`/api/term/${id}/resize`, { json: { cols, rows } }).catch(() => { }));
+    renderTermTabs();
+    pumpTerm(id);
+  }
+  function sendTerm(id, data) {
+    const t = TERMS[id];
+    if (!t || !t.alive) return;
+    t.chain = t.chain.then(() => api(`/api/term/${id}/write`, { json: { data } })).catch(e => {
+      if (/verrouill/i.test(e.message)) showTermPane('lock');
+    });
+  }
+  async function pumpTerm(id) {
+    const t = TERMS[id];
+    while (TERMS[id] === t && t.alive && !t.paused) {
+      try {
+        const r = await fetch(`/api/term/${id}/read?pos=${t.pos}`, { headers: { 'X-Panel': '1' }, cache: 'no-store' });
+        if (r.status === 401) return (location.href = '/login');
+        if (r.status === 403) { const j = await r.json().catch(() => ({})); if (j.locked) { t.paused = true; if (current === 'term') showTermPane('lock'); } return; }
+        if (r.status === 404) { t.alive = false; break; }
+        const d = await r.json();
+        if (d.data) t.xt.write(d.data);
+        t.pos = d.pos;
+        if (!d.alive) { t.alive = false; break; }
+      } catch { await new Promise(res => setTimeout(res, 2000)); }
+    }
+    if (TERMS[id] === t && !t.alive) {
+      t.xt.write('\r\n\x1b[2m[session terminée — ouvre une nouvelle session avec « + Session »]\x1b[0m\r\n');
+      renderTermTabs();
+    }
+  }
+  function selectTerm(id) {
+    activeTid = id;
+    Object.entries(TERMS).forEach(([k, t]) => { t.el.hidden = k !== id; });
+    renderTermTabs();
+    const t = TERMS[id];
+    if (!t) return;
+    if (t.paused) { t.paused = false; pumpTerm(id); }
+    requestAnimationFrame(() => { try { t.fit.fit(); } catch { } t.xt.focus(); });
+  }
+  async function closeTerm(id) {
+    const t = TERMS[id];
+    if (!t) return;
+    if (t.alive) { try { await api(`/api/term/${id}/close`, { method: 'POST' }); } catch { } }
+    t.xt.dispose(); t.el.remove(); delete TERMS[id];
+    const rest = Object.keys(TERMS);
+    if (rest.length) selectTerm(rest[rest.length - 1]); else { activeTid = null; renderTermTabs(); newTerm(); }
+  }
+  function renderTermTabs() {
+    $('#term-tabs').innerHTML = Object.entries(TERMS).map(([id, t], i) =>
+      `<span class="term-tab ${id === activeTid ? 'active' : ''}" data-t="${id}">${t.alive ? '●' : '○'} zsh ${i + 1}<button class="x" data-x="${id}" title="Fermer">×</button></span>`).join('');
+    $$('#term-tabs [data-t]').forEach(el => el.onclick = e => { if (!e.target.closest('[data-x]')) selectTerm(el.dataset.t); });
+    $$('#term-tabs [data-x]').forEach(b => b.onclick = () => closeTerm(b.dataset.x));
+  }
+  function setCtrl(on) { ctrlOn = on; $('#term-keys [data-k=ctrl]').classList.toggle('on', on); }
+  const KEYS = { esc: '\x1b', tab: '\t', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', '^c': '\x03' };
+  $$('#term-keys button').forEach(b => {
+    b.addEventListener('mousedown', e => e.preventDefault());   // garde le clavier ouvert
+    b.onclick = () => {
+      const k = b.dataset.k;
+      if (k === 'ctrl') return setCtrl(!ctrlOn);
+      if (activeTid) sendTerm(activeTid, KEYS[k] || k);
+      if (TERMS[activeTid]) TERMS[activeTid].xt.focus();
+    };
+  });
+  window.addEventListener('resize', () => { if (current === 'term' && TERMS[activeTid]) try { TERMS[activeTid].fit.fit(); } catch { } });
+
   // ------------------------------------------------------------ système
   let updTimer = null;
   async function pollUpdate(start = false) {
@@ -488,6 +631,7 @@
       document.documentElement.style.setProperty('--accent', b.dataset.c);
       try { localStorage.setItem('accent', b.dataset.c); } catch { }
       renderSwatches(); drawSpark();
+      Object.values(TERMS).forEach(t => { t.xt.options.theme = termTheme(); });
     });
   }
   if (ADMIN) renderSwatches();

@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Panneau de contrôle du serveur : tableau de bord, fichiers, services, système."""
+import codecs
+import fcntl
+import ipaddress
 import json
 import os
+import pty
+import pwd
+import signal
+import struct
+import termios
 import platform
 import shutil
 import socket
@@ -395,6 +403,236 @@ def lab_action(name, action):
     return jsonify(ok=True)
 
 
+# ---------------------------------------------------------------- terminal web
+TS_NET = ipaddress.ip_network("100.64.0.0/10")
+TERM_UNLOCK_SECONDS = 2 * 3600
+TERM_IDLE_SECONDS = 15 * 60
+TERM_MAX = 3
+TERMS = {}
+TERMS_LOCK = threading.Lock()
+
+
+def local_request():
+    """Vrai seulement pour le réseau local ou Tailscale. Jamais via Funnel (Internet)."""
+    if request.headers.get("Tailscale-Funnel-Request"):
+        return False
+    try:
+        ip = ipaddress.ip_address(client_ip())
+    except ValueError:
+        return False
+    if ip.is_loopback:  # relais Funnel sans adresse transmise : on refuse par prudence
+        return False
+    return ip.is_private or ip in TS_NET
+
+
+def term_unlocked():
+    return session.get("term_until", 0) > time.time()
+
+
+class Term:
+    def __init__(self):
+        pw = pwd.getpwuid(os.getuid())
+        shell = pw.pw_shell if pw.pw_shell and os.path.exists(pw.pw_shell) else "/bin/bash"
+        env = {
+            "TERM": "xterm-256color", "COLORTERM": "truecolor",
+            "HOME": pw.pw_dir, "USER": pw.pw_name, "LOGNAME": pw.pw_name, "SHELL": shell,
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+        }
+        pid, fd = pty.fork()
+        if pid == 0:  # processus enfant : on devient le shell de l'utilisateur
+            try:
+                os.chdir(pw.pw_dir)
+                os.execve(shell, ["-" + os.path.basename(shell)], env)
+            finally:
+                os._exit(1)
+        self.pid, self.fd = pid, fd
+        self.id = secrets.token_urlsafe(8)
+        self.created = self.seen = time.time()
+        self.buf, self.start, self.alive = "", 0, True
+        self.cond = threading.Condition()
+        self.dec = codecs.getincrementaldecoder("utf-8")("replace")
+        self.resize(100, 30)
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        while True:
+            try:
+                data = os.read(self.fd, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            text = self.dec.decode(data)
+            with self.cond:
+                self.buf += text
+                if len(self.buf) > 400_000:  # on garde la fin de l'historique
+                    cut = len(self.buf) - 300_000
+                    self.buf, self.start = self.buf[cut:], self.start + cut
+                self.cond.notify_all()
+        with self.cond:
+            self.alive = False
+            self.cond.notify_all()
+        try:
+            os.waitpid(self.pid, 0)
+        except ChildProcessError:
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+    def read(self, pos, timeout=20):
+        self.seen = time.time()
+        with self.cond:
+            if pos >= self.start + len(self.buf) and self.alive:
+                self.cond.wait(timeout)
+            pos = min(max(pos, self.start), self.start + len(self.buf))
+            return self.buf[pos - self.start:], self.start + len(self.buf), self.alive
+
+    def write(self, data):
+        self.seen = time.time()
+        raw = data.encode()
+        while raw:
+            n = os.write(self.fd, raw)
+            raw = raw[n:]
+
+    def resize(self, cols, rows):
+        cols, rows = max(20, min(int(cols), 400)), max(5, min(int(rows), 200))
+        try:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        except OSError:
+            pass
+
+    def kill(self):
+        for sig in (signal.SIGHUP, signal.SIGKILL):
+            if not self.alive:
+                return
+            try:
+                os.killpg(self.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            time.sleep(1.5)
+
+
+def _reap_terms():
+    while True:
+        time.sleep(60)
+        with TERMS_LOCK:
+            items = list(TERMS.items())
+        for tid, t in items:
+            if not t.alive or time.time() - t.seen > TERM_IDLE_SECONDS:
+                t.kill()
+                with TERMS_LOCK:
+                    TERMS.pop(tid, None)
+
+
+threading.Thread(target=_reap_terms, daemon=True).start()
+
+
+def term_required(f):
+    @wraps(f)
+    @admin_required
+    def wrapper(*args, **kwargs):
+        if not local_request():
+            return jsonify(error="Terminal disponible seulement chez toi ou via Tailscale"), 403
+        if not term_unlocked():
+            return jsonify(error="Terminal verrouillé", locked=True), 403
+        return f(*args, **kwargs)
+    return wrapper
+
+
+def get_term(tid):
+    with TERMS_LOCK:
+        t = TERMS.get(tid)
+    if not t:
+        abort(404, "Session terminée")
+    return t
+
+
+@app.route("/api/term/status")
+@admin_required
+def term_status():
+    with TERMS_LOCK:
+        alive = [t.id for t in TERMS.values() if t.alive]
+    ips = ip_addresses()
+    lan = next((i["ip"] for i in ips if i["iface"].startswith(("eth", "en", "wl"))), None)
+    ts = next((i["ip"] for i in ips if i["iface"].startswith("tailscale")), None)
+    return jsonify(allowed=local_request(), unlocked=term_unlocked(), sessions=alive, lan=lan, ts=ts)
+
+
+@app.route("/api/term/unlock", methods=["POST"])
+@admin_required
+def term_unlock():
+    if not local_request():
+        return jsonify(error="Terminal disponible seulement chez toi ou via Tailscale"), 403
+    ip = client_ip()
+    if locked_out(ip):
+        return jsonify(error="Trop d'essais. Réessaie dans 5 minutes."), 429
+    if not check_password_hash(CONFIG["password_hash"], (request.get_json(force=True) or {}).get("password", "")):
+        register_fail(ip)
+        time.sleep(1)
+        return jsonify(error="Mot de passe incorrect"), 403
+    session["term_until"] = time.time() + TERM_UNLOCK_SECONDS
+    return jsonify(ok=True)
+
+
+@app.route("/api/term/lock", methods=["POST"])
+@admin_required
+def term_lock():
+    session.pop("term_until", None)
+    return jsonify(ok=True)
+
+
+@app.route("/api/term/new", methods=["POST"])
+@term_required
+def term_new():
+    with TERMS_LOCK:
+        for tid in [k for k, v in TERMS.items() if not v.alive]:
+            TERMS.pop(tid)
+        if len(TERMS) >= TERM_MAX:
+            return jsonify(error=f"{TERM_MAX} sessions maximum : ferme-en une"), 409
+    t = Term()
+    with TERMS_LOCK:
+        TERMS[t.id] = t
+    return jsonify(id=t.id)
+
+
+@app.route("/api/term/<tid>/read")
+@term_required
+def term_read(tid):
+    data, pos, alive = get_term(tid).read(int(request.args.get("pos", 0)))
+    return jsonify(data=data, pos=pos, alive=alive)
+
+
+@app.route("/api/term/<tid>/write", methods=["POST"])
+@term_required
+def term_write(tid):
+    t = get_term(tid)
+    if not t.alive:
+        return jsonify(error="Session terminée"), 410
+    t.write(str((request.get_json(force=True) or {}).get("data", ""))[:65536])
+    return jsonify(ok=True)
+
+
+@app.route("/api/term/<tid>/resize", methods=["POST"])
+@term_required
+def term_resize(tid):
+    d = request.get_json(force=True) or {}
+    get_term(tid).resize(d.get("cols", 100), d.get("rows", 30))
+    return jsonify(ok=True)
+
+
+@app.route("/api/term/<tid>/close", methods=["POST"])
+@term_required
+def term_close(tid):
+    t = get_term(tid)
+    threading.Thread(target=t.kill, daemon=True).start()
+    with TERMS_LOCK:
+        TERMS.pop(tid, None)
+    return jsonify(ok=True)
+
+
 # ---------------------------------------------------------------- fichiers (API)
 @app.route("/api/files")
 @login_required
@@ -579,6 +817,7 @@ def public_download(token):
 @app.errorhandler(400)
 @app.errorhandler(403)
 @app.errorhandler(404)
+@app.errorhandler(410)
 @app.errorhandler(413)
 def api_error(e):
     if request.path.startswith("/api/"):
@@ -590,7 +829,7 @@ if __name__ == "__main__":
     try:
         from waitress import serve
         print(f"Panneau disponible sur le port {PORT}")
-        serve(app, host="0.0.0.0", port=PORT, threads=8,
+        serve(app, host="0.0.0.0", port=PORT, threads=16,
               max_request_body_size=64 * 1024 ** 3, channel_timeout=600,
               # Tailscale Funnel relaie depuis 127.0.0.1 : on lui fait confiance pour l'IP du visiteur
               trusted_proxy="127.0.0.1", trusted_proxy_count=1,
