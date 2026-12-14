@@ -19,6 +19,10 @@
     <symbol id="i-lab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
     <symbol id="i-sys" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></symbol>
@@ -43,6 +47,7 @@
     <button class="nav-btn admin-only" data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
     <button class="nav-btn admin-only" data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
     <button class="nav-btn admin-only" data-view="term"><svg><use href="#i-sys"/></svg>Terminal</button>
+    <button class="nav-btn admin-only" data-view="security"><svg><use href="#i-shield"/></svg>Sécurité</button>
     <button class="nav-btn admin-only" data-view="system"><svg><use href="#i-gear"/></svg>Système</button>
     <div class="spacer"></div>
     <a class="nav-btn logout" href="/logout"><svg><use href="#i-out"/></svg>Déconnexion</a>
@@ -156,6 +161,22 @@
       </div>
     </section>
 
+    <!-- ======================= SÉCURITÉ ======================= -->
+    <section class="view" id="view-security">
+      <div class="grid stagger">
+        <div class="card span-3 stat" id="s-bans"><h3>IP bannies</h3><div class="stat-num">–</div><div class="stat-sub">en ce moment</div></div>
+        <div class="card span-3 stat" id="s-fails"><h3>Échecs SSH</h3><div class="stat-num">–</div><div class="stat-sub">tentatives récentes</div></div>
+        <div class="card span-3 stat" id="s-fw"><h3>Pare-feu</h3><div class="stat-num sm">–</div><div class="stat-sub">fail2ban + ufw</div></div>
+        <div class="card span-3 stat" id="s-pi"><h3>Pub bloquée</h3><div class="stat-num">–</div><div class="stat-sub">part des requêtes DNS</div></div>
+
+        <div class="card span-7" id="card-bans"><h3>Adresses bannies par Fail2ban</h3><div id="bans"></div></div>
+        <div class="card span-5" id="card-pihole"><h3>Pi-hole <span id="pi-ctl"></span></h3><div id="pihole"></div></div>
+
+        <div class="card span-7"><h3>Connexions SSH récentes</h3><table class="procs sec-log" id="logins"></table></div>
+        <div class="card span-5"><h3>Ports en écoute</h3><div id="ports"></div></div>
+      </div>
+    </section>
+
     <!-- ======================= SYSTÈME ======================= -->
     <section class="view" id="view-system">
       <div class="grid stagger">
@@ -185,6 +206,7 @@
   <button data-view="services"><svg><use href="#i-svc"/></svg>Services</button>
   <button data-view="lab"><svg><use href="#i-lab"/></svg>Labo</button>
   <button data-view="term"><svg><use href="#i-sys"/></svg>Terminal</button>
+  <button data-view="security"><svg><use href="#i-shield"/></svg>Sécurité</button>
   <button data-view="system"><svg><use href="#i-gear"/></svg>Système</button>
 </nav>
 
@@ -193,6 +215,6 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm.css') }}">
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=4"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=5"></script>
 </body>
 </html>

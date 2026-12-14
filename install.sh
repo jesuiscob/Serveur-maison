@@ -135,6 +135,73 @@ fi
 touch /var/log/panel-lab.log
 chmod 644 /var/log/panel-lab.log
 
+echo
+read -rp "Installer Fail2ban (bannit les IP qui forcent SSH) ? [O/n] " r
+if [[ ! "$r" =~ ^[nN] ]]; then
+  echo "==> Installation de Fail2ban"
+  apt-get install -y -qq fail2ban >/dev/null
+  if [ ! -f /etc/fail2ban/jail.d/panel-sshd.conf ]; then
+    cat > /etc/fail2ban/jail.d/panel-sshd.conf <<'JAIL'
+[sshd]
+enabled  = true
+backend  = systemd
+maxretry = 4
+findtime = 10m
+bantime  = 1h
+JAIL
+  fi
+  systemctl enable --now fail2ban >/dev/null 2>&1
+  systemctl restart fail2ban 2>/dev/null || true
+fi
+
+echo
+echo "Pi-hole : bloqueur de publicités pour TOUT le réseau (via Docker)."
+echo "Il écoute le DNS sur le port 53 ; ton panneau affichera ses statistiques."
+PIHOLE_DONE=""
+if command -v docker >/dev/null 2>&1; then
+  read -rp "Installer Pi-hole ? [o/N] " r
+  if [[ "$r" =~ ^[oOyY] ]]; then
+    if [ -n "$(docker ps -aq --filter name=^pihole$)" ]; then
+      echo "  Pi-hole est déjà présent, on le garde."
+      PIHOLE_DONE=keep
+    else
+      PIHOLE_PW=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16)
+      mkdir -p /opt/panel/data/pihole/etc /opt/panel/data/pihole/dnsmasq
+      echo "==> Téléchargement et démarrage de Pi-hole (quelques minutes)"
+      if docker run -d --name pihole --restart unless-stopped \
+          -p 53:53/tcp -p 53:53/udp -p 8053:80/tcp \
+          -e TZ=Europe/Paris \
+          -e FTLCONF_webserver_api_password="$PIHOLE_PW" \
+          -e FTLCONF_dns_listeningMode=all \
+          -v /opt/panel/data/pihole/etc:/etc/pihole \
+          --dns 127.0.0.1 --dns 1.1.1.1 \
+          pihole/pihole:latest >/dev/null; then
+        PIHOLE_DONE=new
+      else
+        echo "  ! Échec. Le port 53 est peut-être déjà pris (systemd-resolved)."
+        echo "    Voir : sudo ss -ulnp | grep :53"
+      fi
+    fi
+  fi
+else
+  echo "  (Docker n'est pas installé : relance ce script et accepte le labo pour l'ajouter.)"
+fi
+
+# Enregistre la config Pi-hole pour le panneau (URL + mot de passe)
+if [ "$PIHOLE_DONE" = new ]; then
+  PIHOLE_PW="$PIHOLE_PW" DATA="$DATA" python3 - <<'PY2'
+import json, os
+path = os.path.join(os.environ["DATA"], "config.json")
+cfg = json.load(open(path))
+cfg["pihole_url"] = "http://127.0.0.1:8053"
+cfg["pihole_password"] = os.environ["PIHOLE_PW"]
+json.dump(cfg, open(path, "w"), indent=2)
+os.chmod(path, 0o600)
+PY2
+  chown "$USER_NAME": "$DATA/config.json"
+  echo "  ✓ Pi-hole installé. Interface : http://<ip-du-serveur>:8053/admin"
+fi
+
 echo "==> Service au démarrage"
 sed "s/__USER__/$USER_NAME/" "$SRC/panel.service" > /etc/systemd/system/panel.service
 systemctl daemon-reload

@@ -6,6 +6,7 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ------------------------------------------------------------ utilitaires
+  function fmtInt(n) { return (n == null ? 0 : n).toLocaleString('fr-FR'); }
   function bytes(b, d = 1) {
     if (b == null) return '–';
     const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0;
@@ -95,6 +96,7 @@
     services: { path: '~/services', cmd: 'systemctl status' },
     lab: { path: '~/labo', cmd: 'docker ps' },
     term: { path: '~', cmd: 'zsh' },
+    security: { path: '~/sécurité', cmd: 'fail2ban-client status' },
     system: { path: '~/système', cmd: 'sudo apt full-upgrade' },
   };
   let current = 'dash', typing = null;
@@ -118,6 +120,7 @@
     if (view === 'system') pollUpdate();
     if (view === 'lab') loadLab();
     if (view === 'term') openTermView();
+    if (view === 'security') loadSecurity();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   $$('[data-view]').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
@@ -575,6 +578,77 @@
     };
   });
   window.addEventListener('resize', () => { if (current === 'term' && TERMS[activeTid]) try { TERMS[activeTid].fit.fit(); } catch { } });
+
+  // ------------------------------------------------------------ sécurité
+  let secTimer = null;
+  function setStat(id, cls, num, sub) {
+    const c = $('#' + id); c.className = 'card span-3 stat ' + (cls || '');
+    $('.stat-num', c).textContent = num;
+    if (sub != null) $('.stat-sub', c).textContent = sub;
+  }
+  async function loadSecurity() {
+    clearTimeout(secTimer);
+    try {
+      const d = await api('/api/security');
+      const bannedNow = d.jails.reduce((a, j) => a + j.banned, 0);
+      const fails = d.logins.filter(l => l.result === 'fail').length;
+      setStat('s-bans', bannedNow ? 'warn' : 'good', bannedNow, 'en ce moment');
+      setStat('s-fails', fails > 5 ? 'bad' : fails ? 'warn' : 'good', fails, 'sur les connexions récentes');
+      const f2b = d.fail2ban === 'actif';
+      setStat('s-fw', f2b ? 'good' : 'bad', f2b ? 'Actif' : 'Inactif', 'fail2ban · ' + d.firewall);
+      $('#s-fw .stat-num').classList.add('sm');
+      const pi = d.pihole;
+      if (pi.configured && pi.ok) setStat('s-pi', 'good', pi.percent + ' %', `${fmtInt(pi.blocked)} requêtes bloquées`);
+      else setStat('s-pi', '', '—', pi.configured ? 'injoignable' : 'non installé');
+
+      // IP bannies
+      const bans = $('#bans');
+      if (!d.bans.length) bans.innerHTML = `<p class="muted">Aucune adresse bannie. ${f2b ? 'Fail2ban surveille les tentatives SSH.' : 'Fail2ban n\'est pas actif.'}</p>`;
+      else bans.innerHTML = d.bans.map((b, i) => `
+        <div class="sec-row"><div><div class="ip">${esc(b.ip)}</div><div class="sub">bannie par ${esc(b.jail)}</div></div>
+        <button class="btn" data-unban="${i}"><svg><use href="#i-check"/></svg>Débannir</button></div>`).join('');
+      bans.onclick = async e => {
+        const btn = e.target.closest('[data-unban]'); if (!btn) return;
+        const b = d.bans[+btn.dataset.unban]; btn.disabled = true;
+        try { await api('/api/security/unban', { json: { jail: b.jail, ip: b.ip } }); toast('Débannie : ' + b.ip); loadSecurity(); }
+        catch (err) { toast(err.message, true); }
+      };
+
+      // Pi-hole
+      const pe = $('#pihole'), ctl = $('#pi-ctl');
+      if (!pi.configured) { pe.innerHTML = `<p class="muted">Pi-hole n'est pas installé. Relance <b>sudo bash install.sh</b> et réponds oui à Pi-hole.</p>`; ctl.innerHTML = ''; }
+      else if (!pi.ok) { pe.innerHTML = `<p class="muted">Pi-hole est installé mais ne répond pas (${esc(pi.error || '')}).</p>`;
+        ctl.innerHTML = `<button class="btn" id="pi-start"><svg><use href="#i-play"/></svg>Démarrer</button>`;
+        $('#pi-start').onclick = () => piAction('start'); }
+      else {
+        pe.innerHTML = `
+          <div class="pi-grid">
+            <div><div class="big">${fmtInt(pi.total)}</div><div class="lbl">requêtes aujourd'hui</div></div>
+            <div><div class="big">${fmtInt(pi.blocked)}</div><div class="lbl">bloquées (${pi.percent} %)</div></div>
+            <div><div class="big">${fmtInt(pi.domains_blocked)}</div><div class="lbl">domaines sur liste noire</div></div>
+            <div><div class="big">${fmtInt(pi.clients)}</div><div class="lbl">appareils actifs</div></div>
+          </div>
+          ${pi.top_blocked.length ? `<ul class="pi-top">${pi.top_blocked.map(t => `<li><span class="d">${esc(t.domain)}</span><span>${fmtInt(t.count)}</span></li>`).join('')}</ul>` : ''}`;
+        ctl.innerHTML = `<a class="btn" href="http://${location.hostname}:8053/admin" target="_blank" rel="noopener" style="text-transform:none">Ouvrir ↗</a>`;
+      }
+
+      // Connexions SSH
+      $('#logins').innerHTML = d.logins.length ? d.logins.map(l => `
+        <tr><td><span class="pill ${l.result === 'ok' ? 'ok' : 'fail'}"><svg><use href="#i-${l.result === 'ok' ? 'check' : 'x'}"/></svg>${l.result === 'ok' ? 'réussie' : 'échec'}</span></td>
+        <td>${esc(l.user)}</td><td>${esc(l.ip)}</td><td class="when">${esc(l.when)}</td></tr>`).join('')
+        : `<tr><td class="when" style="text-align:left">Aucune connexion récente dans le journal.</td></tr>`;
+
+      // Ports
+      $('#ports').innerHTML = `<div class="ports">${d.ports.map(p => `
+        <div class="port-chip"><b>${esc(p.port)}</b><span>${esc(p.proto)} · ${esc(p.prog)}</span></div>`).join('') || '<p class="muted">—</p>'}</div>`;
+
+      if (current === 'security') secTimer = setTimeout(loadSecurity, 10000);
+    } catch (e) { toast(e.message, true); }
+  }
+  async function piAction(action) {
+    try { await api('/api/security/pihole/' + action, { method: 'POST' }); toast('Pi-hole : ' + (action === 'start' ? 'démarrage' : 'arrêt')); setTimeout(loadSecurity, 1500); }
+    catch (e) { toast(e.message, true); }
+  }
 
   // ------------------------------------------------------------ système
   let updTimer = null;

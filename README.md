@@ -32,6 +32,7 @@ un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vra
 - **Services** : état de SSH, du bureau à distance et de Tailscale, avec un bouton pour les relancer
 - **Système** : mises à jour avec journal en direct, redémarrage et extinction
 - **Labo pentest** : des sites volontairement vulnérables (DVWA, OWASP Juice Shop) lancés à la demande dans Docker pour s'entraîner au test d'intrusion
+- **Onglet Sécurité** : IP bannies par Fail2ban (avec débannissement), connexions SSH réussies et échouées, ports en écoute, et statistiques du bloqueur de publicités Pi-hole
 - **Terminal web** : le terminal de Kali directement dans le navigateur (plusieurs sessions, touches spéciales sur téléphone), pour faire du pentest sans autre ordinateur
 - **Accès invité** : un second mot de passe qui ne donne accès qu'à un dossier partagé, pour que ma classe puisse s'échanger des fichiers
 
@@ -56,6 +57,17 @@ Précautions prises :
 - elles ne tournent que **quand je m'entraîne**, et s'arrêtent **automatiquement au bout de 4 heures** ;
 - la mémoire de chaque conteneur est **limitée**, pour ne pas gêner le reste du serveur (environ 3 Go de RAM) ;
 - seul l'administrateur peut les piloter.
+
+## Sécurité active : Fail2ban + Pi-hole
+
+Un onglet **Sécurité** rassemble la surveillance du serveur :
+
+- **Fail2ban** bannit automatiquement les adresses IP qui multiplient les échecs de connexion SSH (4 essais en 10 min → 1 h de bannissement). Le panneau liste les IP bannies et permet de les débannir d'un clic.
+- **Connexions SSH** récentes, réussies comme échouées, lues dans le journal systemd.
+- **Ports en écoute**, avec le programme derrière chaque port.
+- **Pi-hole** : un bloqueur de publicités et de traqueurs pour tout le réseau, installé en conteneur Docker. Il filtre les requêtes DNS de tous les appareils de la maison. Le panneau affiche le nombre de requêtes, la part bloquée et les domaines les plus bloqués, via l'API v6 de Pi-hole.
+
+![Sécurité](docs/securite.png)
 
 ## Terminal web
 
@@ -127,7 +139,7 @@ paquets, puis vérifié après un redémarrage que tout était rentré dans l'or
 
 ## Technologies
 
-Linux (Kali) · Bash · systemd · Docker · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript · xterm.js
+Linux (Kali) · Bash · systemd · Docker · Fail2ban · Pi-hole · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript · xterm.js
 
 ## Comment ce projet a été réalisé
 

@@ -79,5 +79,62 @@ case "${1:-}" in
     docker stop -t 5 "lab-$2" >/dev/null 2>&1 || true
     echo "== $(date '+%d/%m/%Y %H:%M:%S') : arrêt de $2" >> "$LAB_LOG" ;;
 
-  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update|lab-status|lab-start <m>|lab-stop <m>" >&2; exit 1 ;;
+  # ------------------------------------------------------------ sécurité
+  # Sortie en lignes préfixées, lues par le panneau. Tout est en lecture seule.
+  sec)
+    # Pare-feu
+    if command -v ufw >/dev/null 2>&1; then
+      ufw status 2>/dev/null | grep -qi "Status: active" && echo "FW ufw actif" || echo "FW ufw inactif"
+    else
+      echo "FW aucun -"
+    fi
+    # Fail2ban : jails et IP bannies
+    if command -v fail2ban-client >/dev/null 2>&1 && systemctl is-active --quiet fail2ban; then
+      echo "F2B actif"
+      jails=$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:\s*//p' | tr ',' ' ')
+      for j in $jails; do
+        j=$(echo "$j" | tr -d ' '); [ -z "$j" ] && continue
+        st=$(fail2ban-client status "$j" 2>/dev/null)
+        cur=$(echo "$st" | sed -n 's/.*Currently banned:\s*//p' | head -1)
+        tot=$(echo "$st" | sed -n 's/.*Total banned:\s*//p' | head -1)
+        echo "JAIL $j ${cur:-0} ${tot:-0}"
+        for ip in $(echo "$st" | sed -n 's/.*Banned IP list:\s*//p'); do echo "BAN $j $ip"; done
+      done
+    else
+      echo "F2B absent"
+    fi
+    # Ports en écoute (avec le programme)
+    ss -tulnpH 2>/dev/null | awk '{proto=$1; split($5,a,/[: ]/); port=a[length(a)];
+      prog="?"; if (match($0,/\(\("[^"]+/)) { prog=substr($0,RSTART+3,RLENGTH-3) }
+      print "PORT " proto " " port " " prog}' | sort -u | head -60
+    # Connexions SSH récentes (succès et échecs), 15 dernières
+    journalctl -u ssh -u sshd --no-pager -n 400 2>/dev/null | grep -aE "Accepted|Failed password|Invalid user" | tail -15 | \
+      while IFS= read -r line; do
+        when=$(echo "$line" | awk '{print $1, $2, $3}')
+        if echo "$line" | grep -q "Accepted"; then res=ok; else res=fail; fi
+        user=$(echo "$line" | sed -n 's/.*\(Accepted\|Failed\) password for \(invalid user \)\?\([^ ]*\).*/\3/p')
+        [ -z "$user" ] && user=$(echo "$line" | sed -n 's/.*Invalid user \([^ ]*\).*/\1/p')
+        ip=$(echo "$line" | grep -oE "from [0-9a-fA-F:.]+" | awk '{print $2}' | head -1)
+        echo "SSH $res ${user:-?} ${ip:-?} $when"
+      done ;;
+  fail2ban-unban)
+    command -v fail2ban-client >/dev/null 2>&1 || { echo "F2B absent" >&2; exit 4; }
+    case "${3:-}" in *[!0-9a-fA-F:.]*|"") echo "IP invalide" >&2; exit 2 ;; esac
+    case "${2:-}" in *[!a-zA-Z0-9_-]*|"") echo "Jail invalide" >&2; exit 2 ;; esac
+    exec fail2ban-client set "$2" unbanip "$3" ;;
+
+  # ------------------------------------------------------------ Pi-hole
+  pihole-status)
+    need_docker
+    if [ -n "$(docker ps -q --filter "name=^pihole\$")" ]; then echo running
+    elif [ -n "$(docker ps -aq --filter "name=^pihole\$")" ]; then echo stopped
+    else echo absent; fi ;;
+  pihole-start)
+    need_docker
+    docker start pihole >/dev/null 2>&1 && echo ok || { echo "démarrage impossible" >&2; exit 1; } ;;
+  pihole-stop)
+    need_docker
+    docker stop pihole >/dev/null 2>&1 && echo ok || { echo "arrêt impossible" >&2; exit 1; } ;;
+
+  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update|lab-*|sec|fail2ban-unban <jail> <ip>|pihole-*" >&2; exit 1 ;;
 esac

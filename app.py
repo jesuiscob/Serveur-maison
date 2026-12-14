@@ -16,6 +16,8 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from functools import wraps
 from pathlib import Path
 import secrets
@@ -630,6 +632,119 @@ def term_close(tid):
     threading.Thread(target=t.kill, daemon=True).start()
     with TERMS_LOCK:
         TERMS.pop(tid, None)
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- sécurité
+PIHOLE_URL = CONFIG.get("pihole_url", "").rstrip("/")
+PIHOLE_PW = CONFIG.get("pihole_password", "")
+_pi_sid = {"sid": None, "lock": threading.Lock()}
+
+
+def _pi_call(method, path, sid=None, body=None):
+    url = PIHOLE_URL + path
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if sid:
+        req.add_header("X-FTL-SID", sid)
+    with urllib.request.urlopen(req, timeout=6) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else {}
+
+
+def _pi_login():
+    r = _pi_call("POST", "/api/auth", body={"password": PIHOLE_PW})
+    sid = (r.get("session") or {}).get("sid")
+    _pi_sid["sid"] = sid
+    return sid
+
+
+def pihole_get(path):
+    """Appel GET authentifié, avec reconnexion si la session a expiré."""
+    with _pi_sid["lock"]:
+        sid = _pi_sid["sid"] or _pi_login()
+        try:
+            return _pi_call("GET", path, sid=sid)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                sid = _pi_login()
+                return _pi_call("GET", path, sid=sid)
+            raise
+
+
+def pihole_stats():
+    if not (PIHOLE_URL and PIHOLE_PW):
+        return {"configured": False}
+    try:
+        s = pihole_get("/api/stats/summary")
+        q = s.get("queries", {})
+        top = pihole_get("/api/stats/top_domains?blocked=true&count=5").get("domains", [])
+        return {
+            "configured": True, "ok": True,
+            "total": q.get("total", 0), "blocked": q.get("blocked", 0),
+            "percent": round(q.get("percent_blocked", 0), 1),
+            "domains_blocked": (s.get("gravity", {}) or {}).get("domains_being_blocked", 0),
+            "clients": (s.get("clients", {}) or {}).get("active", 0),
+            "top_blocked": [{"domain": d.get("domain", "?"), "count": d.get("count", 0)} for d in top],
+        }
+    except Exception as e:
+        return {"configured": True, "ok": False, "error": str(e)[:120]}
+
+
+def parse_sec(out):
+    fw, f2b, jails, bans, ports, logins = "inconnu", "absent", [], [], [], []
+    for line in out.splitlines():
+        p = line.split()
+        if not p:
+            continue
+        tag = p[0]
+        if tag == "FW":
+            fw = " ".join(p[1:])
+        elif tag == "F2B":
+            f2b = p[1]
+        elif tag == "JAIL" and len(p) >= 4:
+            jails.append({"name": p[1], "banned": int(p[2]) if p[2].isdigit() else 0,
+                          "total": int(p[3]) if p[3].isdigit() else 0})
+        elif tag == "BAN" and len(p) >= 3:
+            bans.append({"jail": p[1], "ip": p[2]})
+        elif tag == "PORT" and len(p) >= 4:
+            ports.append({"proto": p[1], "port": p[2], "prog": p[3]})
+        elif tag == "SSH" and len(p) >= 4:
+            logins.append({"result": p[1], "user": p[2], "ip": p[3], "when": " ".join(p[4:])})
+    logins.reverse()
+    return {"firewall": fw, "fail2ban": f2b, "jails": jails, "bans": bans,
+            "ports": ports, "logins": logins}
+
+
+@app.route("/api/security")
+@admin_required
+def security():
+    code, out = helper("sec")
+    data = parse_sec(out if code == 0 else "")
+    data["pihole"] = pihole_stats()
+    return jsonify(data)
+
+
+@app.route("/api/security/unban", methods=["POST"])
+@admin_required
+def security_unban():
+    d = request.get_json(force=True) or {}
+    jail, ip = str(d.get("jail", "")), str(d.get("ip", ""))
+    code, out = helper("fail2ban-unban", jail, ip)
+    if code != 0:
+        return jsonify(error=out or "Débannissement impossible"), 500
+    return jsonify(ok=True)
+
+
+@app.route("/api/security/pihole/<action>", methods=["POST"])
+@admin_required
+def security_pihole(action):
+    if action not in ("start", "stop"):
+        abort(400)
+    code, out = helper("pihole-" + action)
+    if code != 0:
+        return jsonify(error=out.strip() or "Action impossible"), 500
     return jsonify(ok=True)
 
 
