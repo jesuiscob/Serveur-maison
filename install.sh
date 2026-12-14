@@ -165,7 +165,7 @@ if command -v docker >/dev/null 2>&1; then
       echo "  Pi-hole est déjà présent, on le garde."
       PIHOLE_DONE=keep
     else
-      PIHOLE_PW=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16)
+      PIHOLE_PW=$(python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(16)))")
       mkdir -p /opt/panel/data/pihole/etc /opt/panel/data/pihole/dnsmasq
       echo "==> Téléchargement et démarrage de Pi-hole (quelques minutes)"
       if docker run -d --name pihole --restart unless-stopped \
@@ -210,7 +210,7 @@ systemctl restart panel
 sleep 2
 
 if systemctl is-active --quiet panel; then
-  LAN_IP=$(ip -4 -o addr show scope global | grep -v tailscale | awk '{print $4}' | cut -d/ -f1 | head -n1)
+  LAN_IP=$(ip -4 -o addr show scope global 2>/dev/null | grep -v tailscale | awk 'NR==1{print $4}' | cut -d/ -f1 || true)
   TS_IP=$(tailscale ip -4 2>/dev/null | head -n1 || true)
   echo
   echo "  ✓ Panneau installé et lancé."
