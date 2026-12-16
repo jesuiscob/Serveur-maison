@@ -3,10 +3,20 @@
 Un vieux PC qui dormait dans un coin, transformé en **serveur Linux accessible de partout**,
 avec son propre **panneau de gestion web** au style terminal.
 
-Projet personnel réalisé en décembre 2026, pendant ma première année de BTS CIEL
-(option A : informatique et réseaux).
+![Linux](https://img.shields.io/badge/Linux-Kali-557C94?logo=linux&logoColor=white)
+![Python](https://img.shields.io/badge/Python-Flask-3776AB?logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Pi--hole%20%7C%20Labo-2496ED?logo=docker&logoColor=white)
+![Tailscale](https://img.shields.io/badge/VPN-Tailscale-242424?logo=tailscale&logoColor=white)
+![Sécurité](https://img.shields.io/badge/Sécurité-Fail2ban%20%7C%20ufw-4ade80)
+
+Projet personnel réalisé pendant ma première année de BTS CIEL (option A : informatique et
+réseaux). Le détail des étapes et des problèmes résolus est dans le [journal de bord](JOURNAL.md).
 
 ![Tableau de bord](docs/tableau-de-bord.png)
+
+## Architecture
+
+![Architecture](docs/architecture.png)
 
 ---
 
@@ -20,6 +30,8 @@ Projet personnel réalisé en décembre 2026, pendant ma première année de BTS
 | **Accès depuis l'extérieur** | VPN maillé avec Tailscale, sans ouvrir de port sur la box |
 | **Publication web** | Panneau accessible en HTTPS depuis Internet via Tailscale Funnel |
 | **Services** | Panneau lancé automatiquement au démarrage grâce à un service systemd |
+| **Pare-feu** | ufw configuré pour n'autoriser que les services utiles et bloquer le reste |
+| **Sauvegardes** | Sauvegarde automatique chaque nuit (timer systemd), 7 versions conservées, téléchargeables depuis le panneau |
 
 ## Le panneau de gestion
 
@@ -30,7 +42,7 @@ un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vra
 - **Fichiers** : envoi (avec glisser-déposer et barre de progression), téléchargement, dossiers, renommage, suppression
 - **Liens de partage** : un lien par fichier, avec un compteur de téléchargements
 - **Services** : état de SSH, du bureau à distance et de Tailscale, avec un bouton pour les relancer
-- **Système** : mises à jour avec journal en direct, redémarrage et extinction
+- **Système** : mises à jour avec journal en direct, redémarrage, extinction, et sauvegardes téléchargeables
 - **Labo pentest** : des sites volontairement vulnérables (DVWA, OWASP Juice Shop) lancés à la demande dans Docker pour s'entraîner au test d'intrusion
 - **Onglet Sécurité** : IP bannies par Fail2ban (avec débannissement), connexions SSH réussies et échouées, ports en écoute, et statistiques du bloqueur de publicités Pi-hole
 - **Terminal web** : le terminal de Kali directement dans le navigateur (plusieurs sessions, touches spéciales sur téléphone), pour faire du pentest sans autre ordinateur
@@ -136,6 +148,13 @@ le disque n'avait aucune erreur matérielle, et que c'était le service qui repa
 en écriture au démarrage (`systemd-remount-fs`) qui ne s'était pas lancé. J'ai remonté le
 disque en écriture, rechargé la configuration de systemd, terminé la configuration des
 paquets, puis vérifié après un redémarrage que tout était rentré dans l'ordre.
+
+## Sauvegardes automatiques
+
+Chaque nuit, un *timer* systemd crée une archive de la configuration, des partages, des
+réglages de Pi-hole et du dossier partagé. Les 7 dernières sont conservées (rotation
+automatique), et je peux en déclencher une à la demande ou la télécharger depuis l'onglet
+Système. Les caches et bases régénérables sont exclus pour garder des archives légères.
 
 ## Technologies
 

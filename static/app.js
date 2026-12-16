@@ -117,7 +117,7 @@
     if (view === 'dash') refreshStats();
     if (view === 'files') { loadFiles(cwd); if (ADMIN) loadShares(); }
     if (view === 'services') loadServices();
-    if (view === 'system') pollUpdate();
+    if (view === 'system') { pollUpdate(); loadBackups(); }
     if (view === 'lab') loadLab();
     if (view === 'term') openTermView();
     if (view === 'security') loadSecurity();
@@ -694,6 +694,23 @@
       if (tries > 120) clearInterval(t);
     }, 3000);
   }
+  async function loadBackups() {
+    try {
+      const d = await api('/api/backup');
+      const el = $('#backups');
+      if (!d.backups.length) { el.innerHTML = `<p class="muted">Aucune sauvegarde pour l'instant. La première se fera cette nuit, ou clique sur « Sauvegarder maintenant ».</p>`; return; }
+      el.innerHTML = d.backups.map(b => `
+        <div class="sec-row"><div><div class="ip">${esc(b.name.replace('sauvegarde-', '').replace('.tar.gz', '').replace(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/, '$3/$2/$1 à $4h$5'))}</div>
+        <div class="sub">${bytes(b.size)}</div></div>
+        <a class="btn" href="/api/backup/download?name=${encodeURIComponent(b.name)}"><svg><use href="#i-down"/></svg>Télécharger</a></div>`).join('');
+    } catch (e) { toast(e.message, true); }
+  }
+  $('#btn-backup').onclick = async () => {
+    const b = $('#btn-backup'); b.disabled = true; b.lastChild.nodeValue = 'Sauvegarde…';
+    try { await api('/api/backup/run', { method: 'POST' }); toast('Sauvegarde lancée'); setTimeout(loadBackups, 2500); }
+    catch (e) { toast(e.message, true); }
+    setTimeout(() => { b.disabled = false; b.lastChild.nodeValue = 'Sauvegarder maintenant'; }, 2500);
+  };
   $('#btn-reboot').onclick = () => power('reboot');
   $('#btn-off').onclick = () => power('poweroff');
 

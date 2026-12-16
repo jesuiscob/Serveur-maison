@@ -195,6 +195,11 @@
           <h3 style="margin-top:26px">Couleur du thème</h3>
           <div class="swatches" id="swatches"></div>
         </div>
+        <div class="card span-12">
+          <h3>Sauvegardes <button class="btn primary" id="btn-backup"><svg><use href="#i-down"/></svg>Sauvegarder maintenant</button></h3>
+          <p class="hint" style="margin-top:0">Sauvegarde automatique chaque nuit (config, partages, réglages Pi-hole et dossier partagé). Les 7 dernières sont conservées.</p>
+          <div id="backups"></div>
+        </div>
       </div>
     </section>
   </main>
@@ -215,6 +220,6 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm.css') }}">
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=5"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=6"></script>
 </body>
 </html>

@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="760" viewBox="0 0 1120 760" font-family="'DejaVu Sans Mono', ui-monospace, monospace">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0e14"/>
+      <stop offset="1" stop-color="#070910"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0.04"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M1,1 L8,4.5 L1,8" fill="none" stroke="#5b6478" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .t{fill:#d9dfea} .dim{fill:#7b8598} .acc{fill:#38bdf8} .ok{fill:#4ade80} .warn{fill:#fbbf24}
+      .h{font-weight:bold} .s{font-size:11px} .m{font-size:13px} .l{font-size:15px}
+      .card{fill:rgba(255,255,255,0.025);stroke:rgba(255,255,255,0.09)}
+      .svc{fill:rgba(255,255,255,0.03);stroke:rgba(255,255,255,0.08)}
+      .link{stroke:#5b6478;stroke-width:1.6;fill:none}
+    </style>
+  </defs>
+
+  <rect width="1120" height="760" fill="url(#bg)"/>
+  <text x="40" y="46" class="t h l">Serveur maison — architecture</text>
+  <text x="40" y="70" class="dim m">Un ancien PC transformé en serveur Linux, accessible de partout, sans ouvrir de port sur la box</text>
+
+  <!-- ================= CLIENTS ================= -->
+  <text x="48" y="118" class="dim s h" letter-spacing="2">APPAREILS</text>
+  <g>
+    <rect x="40" y="130" width="200" height="54" rx="12" class="card"/>
+    <text x="60" y="158" class="t m">💻 PC Windows</text>
+    <text x="60" y="174" class="dim s">à la maison</text>
+
+    <rect x="40" y="198" width="200" height="54" rx="12" class="card"/>
+    <text x="60" y="226" class="t m">📱 iPhone</text>
+    <text x="60" y="242" class="dim s">maison · 4G · ailleurs</text>
+
+    <rect x="40" y="266" width="200" height="54" rx="12" class="card"/>
+    <text x="60" y="294" class="t m">🎓 Ta classe</text>
+    <text x="60" y="310" class="dim s">partage de fichiers</text>
+  </g>
+
+  <!-- ================= CANAUX D'ACCÈS ================= -->
+  <text x="320" y="118" class="dim s h" letter-spacing="2">COMMENT ON SE CONNECTE</text>
+  <g>
+    <rect x="312" y="130" width="236" height="70" rx="12" class="card" stroke="rgba(56,189,248,0.35)"/>
+    <text x="332" y="157" class="acc m h">① Internet (HTTPS)</text>
+    <text x="332" y="176" class="dim s">Tailscale Funnel · cadenas 🔒</text>
+    <text x="332" y="192" class="warn s">→ panneau web uniquement</text>
+
+    <rect x="312" y="214" width="236" height="62" rx="12" class="card"/>
+    <text x="332" y="241" class="acc m h">② VPN Tailscale</text>
+    <text x="332" y="260" class="dim s">réseau privé chiffré, de partout</text>
+
+    <rect x="312" y="290" width="236" height="62" rx="12" class="card"/>
+    <text x="332" y="317" class="acc m h">③ Réseau local</text>
+    <text x="332" y="336" class="dim s">à la maison, le plus rapide</text>
+  </g>
+
+  <!-- liens clients -> canaux -->
+  <path class="link" marker-end="url(#arrow)" d="M240,157 C280,157 280,165 310,165"/>
+  <path class="link" marker-end="url(#arrow)" d="M240,225 C280,225 285,243 310,243"/>
+  <path class="link" marker-end="url(#arrow)" d="M240,293 C280,293 285,318 310,318"/>
+  <path class="link" marker-end="url(#arrow)" d="M240,300 C275,330 300,338 310,338"/>
+
+  <!-- ================= SERVEUR ================= -->
+  <rect x="612" y="104" width="468" height="556" rx="18" fill="url(#accent)" stroke="rgba(56,189,248,0.3)"/>
+  <text x="636" y="140" class="t h l">🖥️ Serveur — Kali Linux</text>
+  <text x="636" y="162" class="dim s">192.168.1.200 · 100.119.112.8 (Tailscale) · ne s'éteint jamais</text>
+
+  <!-- panneau (mise en avant) -->
+  <rect x="636" y="178" width="420" height="66" rx="12" fill="rgba(56,189,248,0.1)" stroke="rgba(56,189,248,0.45)"/>
+  <text x="656" y="206" class="acc m h">Panneau de gestion web</text>
+  <text x="656" y="226" class="dim s">Python / Flask · service systemd · port 8080</text>
+
+  <!-- services -->
+  <g>
+    <rect x="636" y="258" width="202" height="60" rx="11" class="svc"/>
+    <text x="654" y="283" class="t m">🔑 SSH</text>
+    <text x="654" y="301" class="dim s">port 22 · clé ed25519</text>
+
+    <rect x="854" y="258" width="202" height="60" rx="11" class="svc"/>
+    <text x="872" y="283" class="t m">🖳 Bureau à distance</text>
+    <text x="872" y="301" class="dim s">xrdp · port 3389</text>
+
+    <rect x="636" y="330" width="202" height="60" rx="11" class="svc"/>
+    <text x="654" y="355" class="t m">🛡️ Fail2ban</text>
+    <text x="654" y="373" class="dim s">bannit les intrus SSH</text>
+
+    <rect x="854" y="330" width="202" height="60" rx="11" class="svc"/>
+    <text x="872" y="355" class="t m">⌨️ Terminal web</text>
+    <text x="872" y="373" class="warn s">local / VPN seulement</text>
+
+    <!-- docker zone -->
+    <rect x="636" y="408" width="420" height="200" rx="13" fill="rgba(255,255,255,0.015)" stroke="rgba(255,255,255,0.1)" stroke-dasharray="5 4"/>
+    <text x="654" y="432" class="acc s h" letter-spacing="1">🐳 CONTENEURS DOCKER</text>
+
+    <rect x="654" y="444" width="384" height="58" rx="11" class="svc"/>
+    <text x="672" y="469" class="t m">🚫 Pi-hole</text>
+    <text x="672" y="487" class="dim s">bloqueur de pub réseau · DNS port 53 · admin 8053</text>
+
+    <rect x="654" y="514" width="186" height="76" rx="11" class="svc"/>
+    <text x="672" y="539" class="t m">🎯 DVWA</text>
+    <text x="672" y="557" class="dim s">labo pentest</text>
+    <text x="672" y="575" class="dim s">port 8081</text>
+
+    <rect x="852" y="514" width="186" height="76" rx="11" class="svc"/>
+    <text x="870" y="539" class="t m">🧃 Juice Shop</text>
+    <text x="870" y="557" class="dim s">labo pentest</text>
+    <text x="870" y="575" class="dim s">port 8082</text>
+  </g>
+
+  <!-- liens canaux -> serveur -->
+  <path class="link" marker-end="url(#arrow)" d="M548,165 C580,165 585,205 632,208"/>
+  <text x="556" y="150" class="dim s">panneau</text>
+  <path class="link" marker-end="url(#arrow)" d="M548,245 C580,245 590,250 632,250"/>
+  <path class="link" marker-end="url(#arrow)" d="M548,321 C585,321 600,300 632,285"/>
+
+  <!-- légende bas -->
+  <text x="40" y="430" class="dim s h" letter-spacing="2">EN BREF</text>
+  <text x="40" y="458" class="t m">🔒 Seul le panneau est</text>
+  <text x="40" y="476" class="t m">   exposé sur Internet.</text>
+  <text x="40" y="502" class="t m">🔑 SSH, bureau et terminal</text>
+  <text x="40" y="520" class="t m">   restent privés (LAN/VPN).</text>
+  <text x="40" y="546" class="t m">🛡️ Fail2ban + Pi-hole</text>
+  <text x="40" y="564" class="t m">   protègent en continu.</text>
+  <text x="40" y="590" class="t m">🐳 Pi-hole et le labo</text>
+  <text x="40" y="608" class="t m">   tournent en conteneurs.</text>
+  <text x="40" y="700" class="dim s">github.com/jesuiscob/Serveur-maison</text>
+</svg>

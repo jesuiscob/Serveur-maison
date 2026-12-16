@@ -7,6 +7,7 @@ import json
 import os
 import pty
 import pwd
+import re
 import signal
 import struct
 import termios
@@ -746,6 +747,51 @@ def security_pihole(action):
     if code != 0:
         return jsonify(error=out.strip() or "Action impossible"), 500
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- sauvegardes
+BACKUP_DIR = Path(os.environ.get("PANEL_BACKUP_DIR", "/opt/panel/backups"))
+BACKUP_RE = re.compile(r"^sauvegarde-[0-9]{8}-[0-9]{4}\.tar\.gz$")
+
+
+def list_backups():
+    out = []
+    try:
+        for e in BACKUP_DIR.iterdir():
+            if BACKUP_RE.match(e.name):
+                st = e.stat()
+                out.append({"name": e.name, "size": st.st_size, "mtime": int(st.st_mtime)})
+    except OSError:
+        pass
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return out
+
+
+@app.route("/api/backup")
+@admin_required
+def backup():
+    return jsonify(backups=list_backups())
+
+
+@app.route("/api/backup/run", methods=["POST"])
+@admin_required
+def backup_run():
+    code, out = helper("backup-now")
+    if code != 0:
+        return jsonify(error=out.strip() or "Sauvegarde impossible"), 500
+    return jsonify(ok=True)
+
+
+@app.route("/api/backup/download")
+@admin_required
+def backup_download():
+    name = request.args.get("name", "")
+    if not BACKUP_RE.match(name):
+        abort(400)
+    f = BACKUP_DIR / name
+    if not f.is_file():
+        abort(404)
+    return send_file(f, as_attachment=True, download_name=name)
 
 
 # ---------------------------------------------------------------- fichiers (API)

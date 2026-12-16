@@ -136,6 +136,29 @@ touch /var/log/panel-lab.log
 chmod 644 /var/log/panel-lab.log
 
 echo
+echo "Pare-feu : n'autorise que les services utiles (SSH, panneau, bureau, DNS, Tailscale)"
+echo "et bloque tout le reste. Tailscale et SSH restent toujours accessibles."
+read -rp "Activer le pare-feu (ufw) ? [O/n] " r
+if [[ ! "$r" =~ ^[nN] ]]; then
+  echo "==> Configuration du pare-feu"
+  apt-get install -y -qq ufw >/dev/null
+  # On autorise AVANT d'activer, pour ne jamais se couper l'accès.
+  ufw --force reset >/dev/null 2>&1 || true
+  ufw default deny incoming >/dev/null
+  ufw default allow outgoing >/dev/null
+  ufw allow in on tailscale0 >/dev/null 2>&1 || true   # VPN + Funnel (panneau public)
+  ufw allow 22/tcp    >/dev/null   # SSH
+  ufw allow 8080/tcp  >/dev/null   # panneau
+  ufw allow 3389/tcp  >/dev/null   # bureau à distance
+  ufw allow 53        >/dev/null   # DNS (Pi-hole)
+  ufw allow 8053/tcp  >/dev/null   # interface Pi-hole
+  ufw allow 8081/tcp  >/dev/null   # labo DVWA
+  ufw allow 8082/tcp  >/dev/null   # labo Juice Shop
+  ufw --force enable  >/dev/null
+  echo "  ✓ Pare-feu actif (SSH, panneau, bureau, DNS, labo, Tailscale autorisés)."
+fi
+
+echo
 read -rp "Installer Fail2ban (bannit les IP qui forcent SSH) ? [O/n] " r
 if [[ ! "$r" =~ ^[nN] ]]; then
   echo "==> Installation de Fail2ban"
@@ -201,6 +224,28 @@ PY2
   chown "$USER_NAME": "$DATA/config.json"
   echo "  ✓ Pi-hole installé. Interface : http://<ip-du-serveur>:8053/admin"
 fi
+
+echo "==> Sauvegarde automatique chaque nuit"
+mkdir -p /opt/panel/backups
+chown "$USER_NAME": /opt/panel/backups
+cat > /etc/systemd/system/panel-backup.service <<'UNIT'
+[Unit]
+Description=Sauvegarde du serveur maison
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/panel-helper backup-run
+UNIT
+cat > /etc/systemd/system/panel-backup.timer <<'UNIT'
+[Unit]
+Description=Sauvegarde nocturne du serveur maison
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now panel-backup.timer >/dev/null 2>&1
 
 echo "==> Service au démarrage"
 sed "s/__USER__/$USER_NAME/" "$SRC/panel.service" > /etc/systemd/system/panel.service
