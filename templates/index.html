@@ -87,6 +87,26 @@
           </dl>
         </div>
         <div class="card span-7"><h3>Processus les plus actifs <span>cpu · ram</span></h3><table class="procs" id="procs"></table></div>
+
+        <div class="card span-12">
+          <h3>Historique
+            <span class="range-toggle" id="hist-range">
+              <button class="active" data-range="24h">24 h</button>
+              <button data-range="7d">7 jours</button>
+            </span>
+          </h3>
+          <div class="hist-grid">
+            <div>
+              <div class="hist-head">Processeur <i class="k cpu"></i> · Mémoire <i class="k ram"></i></div>
+              <canvas class="hist" id="hist-sys" height="150"></canvas>
+            </div>
+            <div>
+              <div class="hist-head">Réseau — reçu <i class="k rx"></i> · envoyé <i class="k tx"></i></div>
+              <canvas class="hist" id="hist-net" height="150"></canvas>
+            </div>
+          </div>
+          <p class="hint" id="hist-empty" hidden>Pas encore assez de données. L'historique se remplit au fil du temps (une mesure par minute).</p>
+        </div>
       </div>
     </section>
 
@@ -200,6 +220,10 @@
           <p class="hint" style="margin-top:0">Sauvegarde automatique chaque nuit (config, partages, réglages Pi-hole et dossier partagé). Les 7 dernières sont conservées.</p>
           <div id="backups"></div>
         </div>
+        <div class="card span-12" id="card-version">
+          <h3>Version du panneau <span id="ver-ctl"></span></h3>
+          <div id="panel-version"><p class="muted">Lecture…</p></div>
+        </div>
       </div>
     </section>
   </main>
@@ -220,6 +244,6 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm.css') }}">
 <script src="{{ url_for('static', filename='vendor/xterm.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/addon-fit.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=6"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=8"></script>
 </body>
 </html>

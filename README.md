@@ -38,7 +38,7 @@ réseaux). Le détail des étapes et des problèmes résolus est dans le [journa
 Une application web (Python / Flask) qui s'installe sur le serveur et s'utilise depuis
 un navigateur. Sur iPhone, on peut l'ajouter à l'écran d'accueil comme une vraie application.
 
-- **Tableau de bord** : processeur, mémoire, disque, température, débit réseau et processus les plus actifs, en temps réel
+- **Tableau de bord** : processeur, mémoire, disque, température, débit réseau et processus les plus actifs en temps réel, plus un **historique** sur 24 h / 7 jours
 - **Fichiers** : envoi (avec glisser-déposer et barre de progression), téléchargement, dossiers, renommage, suppression
 - **Liens de partage** : un lien par fichier, avec un compteur de téléchargements
 - **Services** : état de SSH, du bureau à distance et de Tailscale, avec un bouton pour les relancer
@@ -149,6 +149,21 @@ en écriture au démarrage (`systemd-remount-fs`) qui ne s'était pas lancé. J'
 disque en écriture, rechargé la configuration de systemd, terminé la configuration des
 paquets, puis vérifié après un redémarrage que tout était rentré dans l'ordre.
 
+## Supervision avec historique
+
+Le panneau enregistre une mesure par minute (processeur, mémoire, disque, température,
+réseau) dans une base SQLite, et trace des graphiques sur **24 heures ou 7 jours**. On voit
+d'un coup d'œil les pics de charge et le trafic réseau dans le temps, pas seulement l'instant présent.
+
+## Mise à jour automatique (CI/CD)
+
+Quand je pousse du nouveau code sur GitHub, le serveur peut se mettre à jour tout seul :
+un *timer* systemd récupère les changements chaque nuit (`git pull`), remplace le code du
+panneau et le redémarre. Je peux aussi déclencher la mise à jour d'un clic depuis l'onglet
+Système, qui affiche la version installée et signale si une nouvelle est disponible. Les
+changements de structure (nouveaux services, dépendances) passent, eux, par le script
+d'installation.
+
 ## Sauvegardes automatiques
 
 Chaque nuit, un *timer* systemd crée une archive de la configuration, des partages, des
@@ -158,7 +173,7 @@ Système. Les caches et bases régénérables sont exclus pour garder des archiv
 
 ## Technologies
 
-Linux (Kali) · Bash · systemd · Docker · Fail2ban · Pi-hole · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript · xterm.js
+Linux (Kali) · Bash · systemd · Docker · Fail2ban · Pi-hole · ufw · SQLite · Git · SSH · xrdp · DHCP · Tailscale · Python · Flask · Waitress · psutil · HTML / CSS / JavaScript · xterm.js
 
 ## Comment ce projet a été réalisé
 

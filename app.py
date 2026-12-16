@@ -8,6 +8,7 @@ import os
 import pty
 import pwd
 import re
+import sqlite3
 import signal
 import struct
 import termios
@@ -230,6 +231,78 @@ def manifest():
 
 # ---------------------------------------------------------------- tableau de bord
 psutil.cpu_percent(interval=None)
+
+# ---- historique : échantillonnage dans SQLite, pour les graphiques multi-jours
+HISTORY_DB = DATA / "history.db"
+HISTORY_KEEP_DAYS = 8
+HISTORY_EVERY = 60  # secondes entre deux mesures
+
+
+def _history_db():
+    db = sqlite3.connect(HISTORY_DB, timeout=10)
+    db.execute("CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, "
+               "cpu REAL, ram REAL, disk REAL, temp REAL, recv INTEGER, sent INTEGER)")
+    return db
+
+
+def _history_sampler():
+    while True:
+        try:
+            vm = psutil.virtual_memory()
+            du = shutil.disk_usage("/")
+            net = psutil.net_io_counters()
+            db = _history_db()
+            db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?)",
+                       (int(time.time()), psutil.cpu_percent(interval=None), vm.percent,
+                        round(du.used / du.total * 100, 1), temperature(), net.bytes_recv, net.bytes_sent))
+            db.execute("DELETE FROM samples WHERE ts < ?", (int(time.time()) - HISTORY_KEEP_DAYS * 86400,))
+            db.commit()
+            db.close()
+        except Exception:
+            pass
+        time.sleep(HISTORY_EVERY)
+
+
+@app.route("/api/history")
+@admin_required
+def history():
+    ranges = {"24h": 86400, "7d": 7 * 86400}
+    span = ranges.get(request.args.get("range", "24h"), 86400)
+    since = int(time.time()) - span
+    buckets = 120
+    width = max(HISTORY_EVERY, span // buckets)
+    try:
+        db = _history_db()
+        rows = db.execute("SELECT ts, cpu, ram, disk, temp, recv, sent FROM samples "
+                          "WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+        db.close()
+    except Exception:
+        rows = []
+    # moyenne par intervalle de temps (downsampling), + débit réseau depuis les compteurs
+    out = []
+    prev = None
+    for ts, cpu, ram, disk, temp, recv, sent in rows:
+        rate_in = rate_out = 0
+        if prev:
+            dt = ts - prev[0]
+            if 0 < dt <= HISTORY_EVERY * 3:
+                rate_in = max(0, (recv - prev[1]) / dt)
+                rate_out = max(0, (sent - prev[2]) / dt)
+        prev = (ts, recv, sent)
+        out.append((ts, cpu, ram, disk, temp, rate_in, rate_out))
+    series = {}
+    for ts, cpu, ram, disk, temp, ri, ro in out:
+        b = ts - (ts % width)
+        s = series.setdefault(b, {"cpu": [], "ram": [], "disk": [], "temp": [], "ri": [], "ro": []})
+        s["cpu"].append(cpu); s["ram"].append(ram); s["disk"].append(disk)
+        if temp is not None:
+            s["temp"].append(temp)
+        s["ri"].append(ri); s["ro"].append(ro)
+    avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None
+    points = [{"t": b, "cpu": avg(v["cpu"]), "ram": avg(v["ram"]), "disk": avg(v["disk"]),
+               "temp": avg(v["temp"]), "net_in": avg(v["ri"]), "net_out": avg(v["ro"])}
+              for b, v in sorted(series.items())]
+    return jsonify(points=points, span=span, count=len(rows))
 
 
 def temperature():
@@ -531,6 +604,7 @@ def _reap_terms():
 
 
 threading.Thread(target=_reap_terms, daemon=True).start()
+threading.Thread(target=_history_sampler, daemon=True).start()
 
 
 def term_required(f):
@@ -792,6 +866,45 @@ def backup_download():
     if not f.is_file():
         abort(404)
     return send_file(f, as_attachment=True, download_name=name)
+
+
+# ---------------------------------------------------------------- mise à jour du panneau (CI/CD)
+REPO_DIR = CONFIG.get("repo_dir", "")
+REPO_URL = "https://github.com/jesuiscob/Serveur-maison"
+
+
+def _git(*args, check_network=False):
+    try:
+        r = subprocess.run(["git", "-C", REPO_DIR, *args], capture_output=True, text=True, timeout=25)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+
+@app.route("/api/panel/version")
+@admin_required
+def panel_version():
+    if not REPO_DIR or not Path(REPO_DIR, ".git").exists():
+        return jsonify(available=False)
+    current = _git("rev-parse", "--short", "HEAD")
+    subject = _git("log", "-1", "--format=%s")
+    _git("fetch", "--quiet")
+    behind = _git("rev-list", "--count", "HEAD..@{u}")
+    try:
+        behind = int(behind)
+    except (TypeError, ValueError):
+        behind = 0
+    return jsonify(available=True, current=current, subject=subject, behind=behind, url=REPO_URL)
+
+
+@app.route("/api/panel/update", methods=["POST"])
+@admin_required
+def panel_update():
+    code, out = helper("selfupdate")
+    if code != 0:
+        return jsonify(error=out.strip() or "Mise à jour impossible"), 500
+    restarting = "->" in out
+    return jsonify(ok=True, message=out.strip(), restarting=restarting)
 
 
 # ---------------------------------------------------------------- fichiers (API)

@@ -167,5 +167,24 @@ case "${1:-}" in
       echo "BK $(basename "$f") $(stat -c %s "$f" 2>/dev/null || echo 0) $(stat -c %Y "$f" 2>/dev/null || echo 0)"
     done ;;
 
-  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update|lab-*|sec|fail2ban-unban <jail> <ip>|pihole-*|backup-now|backup-list" >&2; exit 1 ;;
+  # ------------------------------------------------------------ mise à jour du panneau depuis GitHub
+  selfupdate)
+    REPO=$(python3 -I -c 'import json;print(json.load(open("/opt/panel/data/config.json")).get("repo_dir",""))' 2>/dev/null || echo "")
+    USER_NAME=$(python3 -I -c 'import json;print(json.load(open("/opt/panel/data/config.json")).get("user","root"))' 2>/dev/null || echo root)
+    [ -n "$REPO" ] && [ -d "$REPO/.git" ] || { echo "Dépôt introuvable" >&2; exit 2; }
+    before=$(runuser -u "$USER_NAME" -- git -C "$REPO" rev-parse --short HEAD 2>/dev/null)
+    runuser -u "$USER_NAME" -- git -C "$REPO" pull --ff-only >/dev/null 2>&1 || { echo "git pull a échoué" >&2; exit 1; }
+    after=$(runuser -u "$USER_NAME" -- git -C "$REPO" rev-parse --short HEAD 2>/dev/null)
+    if [ "$before" = "$after" ]; then echo "déjà à jour ($after)"; exit 0; fi
+    # on copie uniquement le code (le reste — services, sudoers — passe par install.sh)
+    cp "$REPO/app.py" /opt/panel/app.py
+    rm -rf /opt/panel/templates /opt/panel/static
+    cp -r "$REPO/templates" "$REPO/static" /opt/panel/
+    chown -R root:root /opt/panel/app.py /opt/panel/templates /opt/panel/static
+    chmod -R u=rwX,go=rX /opt/panel/app.py /opt/panel/templates /opt/panel/static
+    install -o root -g root -m 755 "$REPO/panel-helper" /usr/local/sbin/panel-helper
+    echo "mis à jour $before -> $after"
+    systemd-run --quiet --on-active=2 --collect /usr/bin/systemctl restart panel ;;
+
+  *) echo "usage: panel-helper reboot|poweroff|restart <svc>|update|lab-*|sec|fail2ban-unban <jail> <ip>|pihole-*|backup-now|backup-list|selfupdate" >&2; exit 1 ;;
 esac

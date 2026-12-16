@@ -114,10 +114,10 @@
     $('#prompt-path').textContent = VIEWS[view].path;
     typeCmd(VIEWS[view].cmd);
     if (history.replaceState) history.replaceState(null, '', '#' + view);
-    if (view === 'dash') refreshStats();
+    if (view === 'dash') { refreshStats(); loadHistory(); }
     if (view === 'files') { loadFiles(cwd); if (ADMIN) loadShares(); }
     if (view === 'services') loadServices();
-    if (view === 'system') { pollUpdate(); loadBackups(); }
+    if (view === 'system') { pollUpdate(); loadBackups(); loadPanelVersion(); }
     if (view === 'lab') loadLab();
     if (view === 'term') openTermView();
     if (view === 'security') loadSecurity();
@@ -175,6 +175,62 @@
     c.beginPath(); c.arc(lx - 1, ly, 3.5, 0, Math.PI * 2); c.fillStyle = col; c.fill();
   }
   window.addEventListener('resize', drawSpark);
+
+  // ---- historique (graphiques multi-jours)
+  let histRange = '24h', histData = null, histTimer = null;
+  const PURPLE = '#a78bfa';
+  function drawTimeChart(canvas, points, series, opts) {
+    const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w) return;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const c = canvas.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, w, h);
+    const padB = 18, padR = opts.unit === '%' ? 30 : 46, top = 6, plotH = h - padB - top, plotW = w - padR;
+    const max = opts.max != null ? opts.max : Math.max(1, ...points.flatMap(p => series.map(s => p[s.key] || 0))) * 1.15;
+    // grille + étiquettes Y
+    c.strokeStyle = 'rgba(255,255,255,.06)'; c.fillStyle = '#5b6478'; c.font = '10px ' + getComputedStyle(document.body).fontFamily; c.lineWidth = 1;
+    for (let i = 0; i <= 2; i++) {
+      const y = top + plotH * i / 2, val = max * (1 - i / 2);
+      c.beginPath(); c.moveTo(0, y + .5); c.lineTo(plotW, y + .5); c.stroke();
+      c.textAlign = 'left'; c.fillText(opts.fmt ? opts.fmt(val) : Math.round(val) + opts.unit, plotW + 5, y + 3);
+    }
+    if (points.length < 2) return;
+    const t0 = points[0].t, t1 = points[points.length - 1].t, span = t1 - t0 || 1;
+    const X = t => (t - t0) / span * plotW, Y = v => top + plotH * (1 - Math.min(v, max) / max);
+    // étiquettes X (temps)
+    c.textAlign = 'center';
+    [0, .5, 1].forEach(f => {
+      const t = t0 + span * f, d = new Date(t * 1000);
+      const lbl = histRange === '24h' ? d.getHours() + 'h' : (d.getDate() + '/' + (d.getMonth() + 1));
+      c.fillText(lbl, Math.min(Math.max(X(t), 10), plotW - 10), h - 5);
+    });
+    series.forEach(s => {
+      c.beginPath();
+      points.forEach((p, i) => { const v = p[s.key] || 0; i ? c.lineTo(X(p.t), Y(v)) : c.moveTo(X(p.t), Y(v)); });
+      c.strokeStyle = s.color; c.lineWidth = 2; c.shadowColor = s.color; c.shadowBlur = 7; c.stroke(); c.shadowBlur = 0;
+      c.lineTo(X(t1), top + plotH); c.lineTo(X(t0), top + plotH); c.closePath();
+      const g = c.createLinearGradient(0, top, 0, top + plotH); g.addColorStop(0, s.color + '40'); g.addColorStop(1, s.color + '00');
+      c.fillStyle = g; c.fill();
+    });
+  }
+  function renderHistory() {
+    if (!histData) return;
+    const empty = histData.points.length < 2;
+    $('#hist-empty').hidden = !empty;
+    const acc = accent();
+    drawTimeChart($('#hist-sys'), histData.points, [{ key: 'cpu', color: acc }, { key: 'ram', color: PURPLE }], { max: 100, unit: '%' });
+    drawTimeChart($('#hist-net'), histData.points, [{ key: 'net_in', color: acc }, { key: 'net_out', color: PURPLE }], { unit: '', fmt: v => bytes(v, 0) + '/s' });
+  }
+  async function loadHistory() {
+    clearTimeout(histTimer);
+    try { histData = await api('/api/history?range=' + histRange); renderHistory(); }
+    catch (e) { /* silencieux */ }
+    if (current === 'dash') histTimer = setTimeout(loadHistory, 60000);
+  }
+  $$('#hist-range button').forEach(b => b.onclick = () => {
+    $$('#hist-range button').forEach(x => x.classList.toggle('active', x === b));
+    histRange = b.dataset.range; loadHistory();
+  });
+  window.addEventListener('resize', renderHistory);
 
   let lastNet = null, statsBusy = false;
   async function refreshStats() {
@@ -711,6 +767,31 @@
     catch (e) { toast(e.message, true); }
     setTimeout(() => { b.disabled = false; b.lastChild.nodeValue = 'Sauvegarder maintenant'; }, 2500);
   };
+  async function loadPanelVersion() {
+    const el = $('#panel-version'), ctl = $('#ver-ctl');
+    try {
+      const d = await api('/api/panel/version');
+      if (!d.available) { el.innerHTML = `<p class="muted">Mise à jour automatique indisponible (dépôt Git introuvable sur le serveur).</p>`; ctl.innerHTML = ''; return; }
+      const up = d.behind > 0;
+      el.innerHTML = `
+        <dl class="kv" style="margin-bottom:12px">
+          <dt>version installée</dt><dd>${esc(d.current || '?')}</dd>
+          <dt>dernière modif</dt><dd>${esc(d.subject || '—')}</dd>
+          <dt>état</dt><dd style="color:${up ? 'var(--warn)' : 'var(--ok)'}">${up ? d.behind + ' mise(s) à jour disponible(s)' : 'à jour ✓'}</dd>
+        </dl>
+        <a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener" style="text-transform:none">Voir sur GitHub ↗</a>`;
+      ctl.innerHTML = `<button class="btn ${up ? 'primary' : ''}" id="btn-selfupdate"><svg><use href="#i-refresh"/></svg>${up ? 'Mettre à jour' : 'Vérifier / réappliquer'}</button>`;
+      $('#btn-selfupdate').onclick = doSelfUpdate;
+    } catch (e) { el.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  }
+  async function doSelfUpdate() {
+    const b = $('#btn-selfupdate'); b.disabled = true; b.lastChild.nodeValue = 'Mise à jour…';
+    try {
+      const r = await api('/api/panel/update', { method: 'POST' });
+      if (r.restarting) { toast('Mise à jour appliquée, redémarrage du panneau…'); waitForReturn(); }
+      else { toast(r.message || 'Déjà à jour'); loadPanelVersion(); b.disabled = false; b.lastChild.nodeValue = 'Vérifier / réappliquer'; }
+    } catch (e) { toast(e.message, true); b.disabled = false; b.lastChild.nodeValue = 'Réessayer'; }
+  }
   $('#btn-reboot').onclick = () => power('reboot');
   $('#btn-off').onclick = () => power('poweroff');
 

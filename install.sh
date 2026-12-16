@@ -17,7 +17,7 @@ PORT=8080
 
 echo "==> Installation des dépendances"
 apt-get update -qq
-apt-get install -y -qq python3-flask python3-psutil python3-waitress >/dev/null
+apt-get install -y -qq python3-flask python3-psutil python3-waitress git >/dev/null
 
 echo "==> Copie de l'application dans $DEST"
 mkdir -p "$DEST" "$DATA"
@@ -246,6 +246,49 @@ WantedBy=timers.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now panel-backup.timer >/dev/null 2>&1
+
+# Enregistre le chemin du dépôt Git pour la mise à jour depuis le panneau
+if [ -d "$SRC/.git" ]; then
+  SRC_DIR="$SRC" DATA="$DATA" python3 - <<'PY2'
+import json, os
+path = os.path.join(os.environ["DATA"], "config.json")
+cfg = json.load(open(path))
+cfg["repo_dir"] = os.environ["SRC_DIR"]
+json.dump(cfg, open(path, "w"), indent=2)
+os.chmod(path, 0o600)
+PY2
+  chown "$USER_NAME": "$DATA/config.json"
+  # git doit accepter ce dépôt quel que soit le propriétaire (root l'appelle via runuser)
+  runuser -u "$USER_NAME" -- git config --global --add safe.directory "$SRC" 2>/dev/null || true
+
+  echo
+  read -rp "Mettre à jour le panneau automatiquement chaque nuit depuis GitHub ? [o/N] " r
+  if [[ "$r" =~ ^[oOyY] ]]; then
+    cat > /etc/systemd/system/panel-selfupdate.service <<'UNIT'
+[Unit]
+Description=Mise a jour du panneau depuis GitHub
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/panel-helper selfupdate
+UNIT
+    cat > /etc/systemd/system/panel-selfupdate.timer <<'UNIT'
+[Unit]
+Description=Mise a jour nocturne du panneau
+[Timer]
+OnCalendar=*-*-* 04:15:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now panel-selfupdate.timer >/dev/null 2>&1
+    echo "  ✓ Mise à jour automatique activée (chaque nuit à 4h15)."
+  else
+    systemctl disable --now panel-selfupdate.timer >/dev/null 2>&1 || true
+  fi
+fi
 
 echo "==> Service au démarrage"
 sed "s/__USER__/$USER_NAME/" "$SRC/panel.service" > /etc/systemd/system/panel.service

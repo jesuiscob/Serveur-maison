@@ -64,8 +64,15 @@ peut le déclencher par erreur à cause de SIGPIPE.
 - **Le terminal web n'est jamais exposé sur Internet** et demande une reconfirmation du
   mot de passe, car c'est l'accès le plus puissant.
 
-## Idées pour la suite
+## Évolutions ajoutées ensuite
+
+- **Pare-feu ufw** et **sauvegardes nocturnes** automatiques.
+- **Historique de supervision** : mesures stockées en SQLite, graphiques sur 24 h / 7 jours.
+- **Mise à jour automatique (CI/CD)** : le serveur récupère le nouveau code depuis GitHub
+  (timer nocturne ou bouton), puis redémarre le panneau. Compromis assumé : le déploiement
+  automatique fait confiance au dépôt ; il ne concerne que le code du panneau, et les
+  changements de structure restent manuels via le script d'installation.
+
+## Idées pour plus tard
 
 - Un vrai nom de domaine.
-- Un historique de supervision (graphiques sur plusieurs jours).
-- Une mise à jour automatique du serveur quand je pousse du code sur GitHub (CI/CD).
